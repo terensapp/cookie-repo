@@ -494,6 +494,8 @@ const DENS = [
   [/cocoa/, 85], [/cornstarch|corn starch/, 128], [/oat/, 90],
   [/baking soda/, 230], [/baking powder/, 192], [/cream of tartar/, 150], [/kosher salt/, 145], [/salt/, 288],
   [/espresso powder|instant coffee/, 70], [/cinnamon|ginger|nutmeg|clove|allspice|cardamom|pumpkin pie spice|spice/, 125],
+  [/shortening|crisco/, 191], [/lard/, 205], [/margarine/, 227], [/almond bark|candy coating|candy melt|melting wafer/, 170],
+  [/sweetened condensed milk|condensed milk/, 306], [/evaporated milk/, 252], [/graham cracker crumb|cookie crumb/, 100], [/pretzel/, 60],
   [/extract|vanilla/, 208], [/peanut butter|almond butter|nut butter/, 256], [/cream cheese/, 232], [/sour cream|yogurt/, 240],
   [/heavy cream|whipping cream|half and half/, 238], [/milk/, 242], [/water/, 236], [/oil/, 218],
   [/honey/, 336], [/molasses/, 328], [/maple syrup/, 315], [/corn syrup|golden syrup/, 328], [/jam|preserves|jelly/, 320],
@@ -548,7 +550,7 @@ function amountText(a, key) {
   }
   const parts = [];
   if (a.vol > 0.05) parts.push(fmtVol(a.vol));
-  if (a.wt > 0.5) parts.push(fmtWt(a.wt) + (a.wt >= 113 && a.wt < 1000 ? ` (${Math.round(a.wt / 28.35)} oz)` : ""));
+  if (a.wt > 0.5) parts.push(a.wt >= 450 ? fmtWt(a.wt) + (a.wt < 1000 ? ` (${Math.round(a.wt / 28.35)} oz)` : "") : `${frac(Math.max(0.25, Math.round(a.wt / 28.35 * 4) / 4))} oz`);
   if (a.each > 0.01) parts.push(frac(a.each));
   if (a.pinch > 0.01) parts.push(`${frac(a.pinch)} pinch`);
   return parts.join(" + ");
@@ -655,13 +657,31 @@ function pantryFor(key) {
   return acc;
 }
 /* What's left to buy after the pantry. Converts between cups and weight where the density is known. */
+/* Things you buy by weight (a bag of flour, a pound of shortening): their totals and "buy" amounts are given in weight. */
+const BUY_BY_WEIGHT = /flour|sugar|chip|chocolate|chunk|bark|candy|oat|cocoa|nut|pecan|walnut|almond|raisin|cranberr|coconut|toffee|butterscotch|shortening|crisco|lard|cereal|marshmallow|sprinkle|pretzel/;
+/* "21½ cups + 7.4 lb" of flour becomes one total when the cup weight is known. */
+function oneUnit(key, a) {
+  const d = densityOf(key); if (!a || !d || !(a.vol > 0.05 && a.wt > 0.5)) return a;
+  const g = a.wt + a.vol / 48 * d;
+  return BUY_BY_WEIGHT.test(key) ? { ...a, vol: 0, wt: g } : { ...a, vol: g / d * 48, wt: 0 };
+}
+/* The same amount in the other kind of unit (cups <-> weight), to compare with a pantry measured differently. */
+function otherUnit(key, a, like) {
+  const d = densityOf(key); if (!d || !like) return null;
+  if (a.vol > 0.05 && !a.wt && like.wt > 0.5 && !like.vol) return { vol: 0, wt: a.vol / 48 * d, each: 0, pinch: 0 };
+  if (a.wt > 0.5 && !a.vol && like.vol > 0.05 && !like.wt) return { vol: a.wt / d * 48, wt: 0, each: 0, pinch: 0 };
+  return null;
+}
 function subtractPantry(key, need, have) {
   const d = densityOf(key), buy = { ...need };
   let comparable = false;
   if (d && (need.vol || need.wt) && (have.vol || have.wt)) {
     comparable = true;
-    const needG = need.vol / 48 * d + need.wt, haveG = have.vol / 48 * d + have.wt, left = Math.max(0, needG - haveG);
-    if (need.vol >= need.wt / d * 48) { buy.vol = left / d * 48; buy.wt = 0; } else { buy.wt = left; buy.vol = 0; }
+    const needG = need.vol / 48 * d + need.wt, haveG = have.vol / 48 * d + have.wt;
+    // Cup weights are typical, not exact: a shortfall under ~4% is rounding, not something to buy.
+    const left = needG - haveG <= needG * 0.04 ? 0 : needG - haveG;
+    if (BUY_BY_WEIGHT.test(key) && (need.wt || have.wt)) { buy.wt = left; buy.vol = 0; }
+    else if (need.vol >= need.wt / d * 48) { buy.vol = left / d * 48; buy.wt = 0; } else { buy.wt = left; buy.vol = 0; }
   } else {
     if (need.vol && have.vol) { buy.vol = Math.max(0, need.vol - have.vol); comparable = true; }
     if (need.wt && have.wt) { buy.wt = Math.max(0, need.wt - have.wt); comparable = true; }
@@ -686,8 +706,9 @@ function shopping(bakerFilter) {
     }
   }
   const list = [...map.values()].map(e => {
+    e.need = oneUnit(e.key, e.need);
     const amount = amountText(e.need, e.key) || "as needed";
-    const have = pantryFor(e.key);
+    const have = oneUnit(e.key, pantryFor(e.key));
     let buy = e.need, status = "buy", haveText = "", comparable = false;
     if (have) {
       ({ buy, comparable } = subtractPantry(e.key, e.need, have));
@@ -696,7 +717,8 @@ function shopping(bakerFilter) {
       else status = amountText(buy, e.key) ? "partial" : "covered";
     }
     const buyText = amountText(buy, e.key) || (e.asNeeded && !have ? "as needed" : "");
-    return { ...e, amount, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
+    const alt = have && otherUnit(e.key, e.need, have), needAlt = !alt ? "" : S.units === "metric" ? amountText(alt, e.key) : alt.wt ? `about ${fmtWt(alt.wt)}` : `about ${fmtVol(alt.vol)}`;
+    return { ...e, amount, needAlt, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
   });
   return CATS.map(c => ({ cat: c, items: list.filter(e => e.category === c && e.status !== "covered").sort((a, b) => a.item.localeCompare(b.item)) }))
     .filter(g => g.items.length)
@@ -1014,9 +1036,12 @@ function viewShopping() {
     list = `<section class="panel"><div class="panel-head"><h2>${total} to buy</h2><span class="muted">${got} in the cart</span></div>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
       const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
       const fromTxt = esc(e.from.join(" · "));
-      const pantryTxt = e.status === "partial" ? `Need ${esc(e.amount)} · pantry has ${esc(e.haveText)}` : e.status === "check" ? `Pantry has ${esc(e.haveText)}; check whether that's enough` : e.status === "covered" ? `Need ${esc(e.amount)} · pantry has ${esc(e.haveText)}` : "";
-      const amt = e.status === "covered" ? "✓ covered" : (e.status === "partial" ? e.buyText : e.amount);
-      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="from" style="color:var(--good)">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
+      const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
+      const pantryTxt = !e.have ? "" : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
+        : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · nothing to buy`
+        : `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <span class="check-units">those units can't be compared, so check by eye</span>`;
+      const amt = e.status === "covered" ? "✓ covered" : (e.status === "partial" ? `buy ${e.buyText}` : e.amount);
+      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
     }).join("")}</div>`).join("")}</section>`;
   }
   return head + scopeBar + (sel.length ? viewMatchPanel() : "") + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
