@@ -594,7 +594,10 @@ const SYNONYMS = [
   ["egg yolk", "egg yolks", "large egg yolk", "large egg yolks"],
   ["egg white", "egg whites", "large egg white", "large egg whites"],
 ];
-const looseName = n => keyOf(n).replace(/-/g, " ").split(" ").filter(w => w && !ING_FILLER.has(w)).join(" ");
+/* Words that don't change what you buy. Words that do (salted, light, dark, kosher, bread…) are kept, so
+   "salted butter" never matches "butter", while "unsalted butter" does (plain butter in baking means unsalted). */
+const MATCH_FILLER = new Set(["large", "small", "medium", "jumbo", "extra", "unsalted", "fresh", "softened", "melted", "cold", "chilled", "room", "temperature", "chopped", "sifted", "packed", "all", "purpose", "all-purpose", "pure", "the", "of", "for", "at", "and"]);
+const looseName = n => keyOf(n).replace(/-/g, " ").split(" ").filter(w => w && !MATCH_FILLER.has(w)).join(" ");
 const SYN_INDEX = new Map(SYNONYMS.flatMap((g, i) => g.map(n => [looseName(n), i])));
 const pairId = keys => [...keys].sort().join("|");
 /* Groups of items on this list that look like the same purchase: identical apart from spelling, or in the same built-in group. */
