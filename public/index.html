@@ -304,6 +304,12 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
 .shop-row .amt.check{color:var(--warn);font-weight:700}
 .shop-row.have .amt.buy{color:var(--muted);text-decoration:line-through}
 .shop-legend{font-size:.85rem;margin:-4px 0 6px}
+.row-links{display:inline-flex;gap:12px;margin-right:12px;margin-top:2px}
+.row-links .linkish{font-size:.78rem}
+.used-in{margin:3px 0 2px;padding-left:16px;font-size:.84rem}
+.used-in li{margin:1px 0}
+.print-only{display:none}
+@media print{.print-only{display:block}.row-links,.used-in{display:none !important}}
 .photo-btns{display:flex;gap:8px;flex-wrap:wrap}
 .photo-btns label.btn{cursor:pointer}
 .status{display:flex;gap:10px;align-items:center;font-size:.9rem;padding:10px 12px;border-radius:8px;background:var(--surface-2)}

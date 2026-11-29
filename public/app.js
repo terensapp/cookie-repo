@@ -715,6 +715,8 @@ function shopping(bakerFilter) {
       let e = map.get(k);
       if (!e) { e = { key: k, item: S.aliases[raw] || ing.item, category: CATS.includes(ing.category) ? ing.category : "Other", need: { vol: 0, wt: 0, each: 0, pinch: 0 }, asNeeded: false, from: new Set(), names: new Set(), raws: new Set() }; map.set(k, e); }
       e.names.add(ing.item.trim()); e.raws.add(raw);
+      if (!e.recipes) e.recipes = new Map();
+      const ref = e.recipes.get(r.id) || { id: r.id, name: r.name, bakes: new Set() }; if (multi) ref.bakes.add(bake); e.recipes.set(r.id, ref);
       e.from.add(multi ? `${r.name} (${bake})` : r.name);
       if (ing.qty == null || ing.qty === "") { e.asNeeded = true; continue; }
       addAmount(e.need, num(ing.qty) * scale, ing.unit);
@@ -734,7 +736,7 @@ function shopping(bakerFilter) {
     const buyText = amountText(buy, e.key) || (e.asNeeded && !have ? "as needed" : "");
     const counted = (have?.names || []).filter(n => keyOf(n) !== e.key && keyOf(n) !== keyOf(e.item));
     const alt = have && otherUnit(e.key, e.need, have), needAlt = !alt ? "" : S.units === "metric" ? amountText(alt, e.key) : alt.wt ? `about ${alt.wt >= 450 ? fmtWt(alt.wt) : `${frac(Math.max(0.25, Math.round(alt.wt / 28.35 * 4) / 4))} oz`}` : `about ${fmtVol(alt.vol)}`;
-    return { ...e, amount, needAlt, counted, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
+    return { ...e, amount, needAlt, counted, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], recipes: [...(e.recipes || new Map()).values()].map(x => ({ ...x, bakes: [...x.bakes] })).sort((a, b) => a.name.localeCompare(b.name)), names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
   });
   return CATS.map(c => ({ cat: c, items: list.filter(e => e.category === c && e.status !== "covered").sort((a, b) => a.item.localeCompare(b.item)) }))
     .filter(g => g.items.length)
@@ -1053,7 +1055,6 @@ function viewShopping() {
     list = `<section class="panel"><div class="panel-head"><h2>${total - checks} item${total - checks === 1 ? "" : "s"} to buy</h2><span class="muted">${[checks ? `${checks} to check` : "", covered ? `${covered} already in the pantry` : "", got ? `${got} in the cart` : ""].filter(Boolean).join(" · ")}</span></div>
     <p class="muted shop-legend">Tick items as they go in the cart. ${shopPantries().length ? "Amounts already take the pantry into account." : "No pantry is set for this list, so these are the full amounts."}</p>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
       const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
-      const fromTxt = esc(e.from.join(" · "));
       const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
       const usesPantry = shopPantries().length > 0;
       const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
@@ -1065,19 +1066,27 @@ function viewShopping() {
         : e.amount === "as needed" ? { cls: "buy", txt: "Buy if you're out" }
         : { cls: "buy", txt: `Buy ${e.status === "partial" ? e.buyText : e.amount}` };
       const amt = action.txt;
-      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt ${action.cls}">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
+      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div>${usedIn(e)}${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt ${action.cls}">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
     }).join("")}</div>`).join("")}</section>`;
   }
   return head + scopeBar + (sel.length ? viewMatchPanel() : "") + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
 }
 /* Under a shopping line: which names were merged into it (each can be undone), and a "Match…" picker. */
+/* "Show recipes (3)": expands to links to each recipe that needs this ingredient. */
+function usedIn(e) {
+  const n = e.recipes.length; if (!n) return "";
+  const open = S.shopOpen?.has(e.key);
+  const toggle = `<button type="button" class="linkish recipes-toggle" data-act="shop-recipes" data-key="${esc(e.key)}" aria-expanded="${open}">${open ? "Hide recipes" : `Show recipe${n > 1 ? `s (${n})` : ""}`}</button>`;
+  const list = open ? `<ul class="used-in">${e.recipes.map(x => `<li><a href="#" data-act="open" data-id="${esc(x.id)}">${esc(x.name)}</a>${x.bakes.length ? ` <span class="muted">· ${esc(x.bakes.join(", "))}</span>` : ""}</li>`).join("")}</ul>` : "";
+  return `<div class="row-links">${toggle}</div>${list}<div class="print-only from">${esc(e.recipes.map(x => x.name).join(" · "))}</div>`;
+}
 function matchBits(e, allItems) {
   const incl = e.names.length ? `<div class="from match-incl">Includes ${e.names.map(n => `<span class="chip">${esc(n)} <button class="x-mini" data-act="unmatch" data-raw="${esc(keyOf(n))}" aria-label="Stop matching ${esc(n)} to ${esc(e.item)}">✕</button></span>`).join(" ")}</div>` : "";
   if (S.matching === e.key) {
     const others = allItems.filter(x => x.key !== e.key).sort((a, b) => a.item.localeCompare(b.item));
     return incl + `<div class="match-pick"><select id="match-sel" class="inp" aria-label="Match ${esc(e.item)} to"><option value="">Same thing as…</option>${others.map(x => `<option value="${esc(x.key)}">${esc(x.item)}</option>`).join("")}</select><button class="btn sm primary" data-act="match-pick" data-key="${esc(e.key)}">Match</button><button class="btn sm ghost" data-act="match-cancel">Cancel</button></div>`;
   }
-  return incl + `<button class="linkish match-start no-print" data-act="match-start" data-key="${esc(e.key)}">Match…</button>`;
+  return incl + `<div class="row-links"><button type="button" class="linkish match-start no-print" data-act="match-start" data-key="${esc(e.key)}">Match…</button></div>`;
 }
 function viewMatchPanel() {
   const sugg = S.lastSugg || [];
@@ -1570,6 +1579,7 @@ document.addEventListener("click", async e => {
   else if (a === "sugg-move") moveCookie(id, el.dataset.to, el.dataset.mix === "1");
   else if (a === "sugg-eve") { const v = S.plan.selections?.[id]; if (v) { v.mix = "eve"; savePlan(); toast("Set to mix the night before"); } }
   else if (a === "units") { S.units = el.dataset.mode; S.unitsTouched = true; render(); renderModal(); }
+  else if (a === "shop-recipes") { S.shopOpen = S.shopOpen || new Set(); const k = el.dataset.key; if (S.shopOpen.has(k)) S.shopOpen.delete(k); else S.shopOpen.add(k); render(); }
   else if (a === "match-start") { S.matching = el.dataset.key; render(); $("#match-sel")?.focus(); }
   else if (a === "match-cancel") { S.matching = null; render(); }
   else if (a === "match-pick") {
