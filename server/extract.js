@@ -54,6 +54,55 @@ export class ExtractError extends Error {
   constructor(message, status = 422) { super(message); this.status = status; }
 }
 
+/* One structured-output call to Claude, with errors turned into messages people can act on. */
+async function askClaude({ schema, maxTokens, effort, content, what }) {
+  let response;
+  try {
+    response = await getClient().beta.messages.parse({
+      model: process.env.CLAUDE_MODEL || "claude-opus-5-5",
+      max_tokens: maxTokens,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort, format: betaZodOutputFormat(schema) },
+      messages: [{ role: "user", content }],
+    });
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) throw new ExtractError("The server's Anthropic API key was rejected.", 503);
+    if (err instanceof Anthropic.RateLimitError) throw new ExtractError("Claude is busy right now. Try again in a minute.", 429);
+    if (err instanceof Anthropic.BadRequestError) throw new ExtractError(`Claude couldn't take that input: ${err.message}`, 400);
+    if (err instanceof Anthropic.APIError) throw new ExtractError(`Claude had a problem ${what}. Try again.`, 502);
+    throw err;
+  }
+  if (response.stop_reason === "refusal") throw new ExtractError("Claude declined this one.");
+  if (response.stop_reason === "max_tokens") throw new ExtractError("That was too long to handle in one go.");
+  return response.parsed_output;
+}
+
+const Matches = z.object({
+  groups: z.array(z.object({
+    shopFor: z.string().describe("the clearest name to put on the shopping list for this group"),
+    items: z.array(z.string()).describe("two or more names from the list, copied exactly"),
+    why: z.string().describe("a few words, e.g. 'Crisco is a brand of shortening'"),
+  })),
+});
+
+/** Which names on a shopping list are the same thing to buy (brand names, regional names, other wordings). */
+export async function suggestMatches(names) {
+  if (!process.env.ANTHROPIC_API_KEY) throw new ExtractError("The server has no ANTHROPIC_API_KEY, so it can't suggest matches.", 503);
+  const out = await askClaude({
+    schema: Matches, maxTokens: 4000, effort: "low", what: "finding matches",
+    content: [{ type: "text", text: `These ingredient names come from a household's combined cookie-baking shopping list. Group the names a shopper would buy as the same product: brand names, regional names and other wordings of one thing, such as "Crisco" and "vegetable shortening", or "vanilla almond bark" and "white chocolate" for melting and coating.
+Keep apart anything that is a different purchase, even if similar: salted vs unsalted butter, light vs dark brown sugar, semisweet vs milk vs white chocolate, bread flour vs all-purpose flour, kosher vs table salt, baking soda vs baking powder.
+Only return groups of two or more names, copying each name exactly as written below. Return no groups if nothing matches.
+
+<names>
+${names.map((n) => `- ${n}`).join("\n")}
+</names>` }],
+  });
+  const known = new Set(names);
+  return (out?.groups || []).map((g) => ({ ...g, items: [...new Set(g.items.filter((n) => known.has(n)))] })).filter((g) => g.items.length >= 2 && g.shopFor.trim());
+}
+
 /**
  * Read a recipe with Claude.
  * @param {{text?: string, images?: {media_type: string, data: string}[]}} source
@@ -70,27 +119,7 @@ export async function extractRecipe({ text = "", images = [] }) {
     },
   ];
 
-  let response;
-  try {
-    response = await getClient().beta.messages.parse({
-      model: process.env.CLAUDE_MODEL || "claude-opus-5-5",
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium", format: betaZodOutputFormat(Recipe) },
-      messages: [{ role: "user", content }],
-    });
-  } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) throw new ExtractError("The server's Anthropic API key was rejected.", 503);
-    if (err instanceof Anthropic.RateLimitError) throw new ExtractError("Claude is busy right now. Try again in a minute.", 429);
-    if (err instanceof Anthropic.BadRequestError) throw new ExtractError(`Claude couldn't take that input: ${err.message}`, 400);
-    if (err instanceof Anthropic.APIError) throw new ExtractError("Claude had a problem reading the recipe. Try again.", 502);
-    throw err;
-  }
-
-  if (response.stop_reason === "refusal") throw new ExtractError("Claude declined to read this source.");
-  if (response.stop_reason === "max_tokens") throw new ExtractError("That recipe was too long to read in one go.");
-  const out = response.parsed_output;
+  const out = await askClaude({ schema: Recipe, maxTokens: 16000, effort: "medium", content, what: "reading the recipe" });
   if (!out) throw new ExtractError("Claude's answer couldn't be read. Try again.", 502);
   if (!out.isRecipe || !out.ingredients.length) throw new ExtractError(out.problem || "No recipe found there.");
   const { isRecipe, problem, ...recipe } = out;

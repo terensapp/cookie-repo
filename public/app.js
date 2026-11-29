@@ -60,6 +60,7 @@ const HELP = {
   batch: "Scale the recipe up or down. Amounts, cookie count and shopping all follow. On the bake plan, this is the batch you're making.",
   origin: "Where the recipe came from. Links from imports are saved automatically; add or change one any time.",
   notes: "Reminders for next time: what to change, how long it really took. Each note records who wrote it and when.",
+  matches: "When the same thing shows up under different names (“vanilla almond bark” and “white chocolate”, “Crisco” and “shortening”), match them so they become one line with combined amounts. Matches are shared by everyone and apply to every list and the pantry. Undo one with its ✕, here or in Settings.",
   units: "Show amounts as written in the recipe, in US cups and spoons, or in metric grams (ml for liquids). Converting between cups and grams uses typical weights for each ingredient. This view lasts until you reload; set your default in Settings.",
   unitsDefault: "Which units recipes, printouts and shopping lists start in for you. Each person sets their own. The toggle on a recipe still switches for the moment.",
   cookiePhotos: "Pictures of the finished cookies. The main one (★) shows on the recipe card in the recipe box, at the top of the recipe, and on the printed recipe.",
@@ -135,7 +136,7 @@ function defaultPlan() { const d = new Date(); d.setDate(d.getDate() + (((6 - d.
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const bakeNameFor = date => /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)} bake` : "Bake day";
 const S = {
-  recipes: [], loaded: false, signedIn: null, loadError: "", plan: defaultPlan(), bakes: [], pantries: [], bakeForm: null, confirmBake: null, me: { email: "", name: "" }, people: [], pantry: [],
+  recipes: [], loaded: false, signedIn: null, loadError: "", plan: defaultPlan(), bakes: [], pantries: [], aliases: {}, aliasNo: [], aiMatches: [], bakeForm: null, confirmBake: null, me: { email: "", name: "" }, people: [], pantry: [],
   tab: TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "recipes",
   modal: null, viewScale: {}, confirmDelete: null, bakerFilter: "", shopFilter: "",
   login: { step: "email", email: "", busy: false, msg: "", err: false },
@@ -172,6 +173,7 @@ async function loadState() {
     const d = await api("GET", "/api/state");
     S.signedIn = true; S.me = d.me || { email: "", name: "" }; S.people = d.people || [];
     S.prefs = d.prefs || {};
+    if (!aliasTimer) { S.aliases = d.aliases || {}; S.aliasNo = d.aliasNo || []; }
     if (!S.unitsTouched) S.units = S.prefs.units || "asis";
     S.recipes = (d.recipes || []).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     if (!Object.keys(pantryTimers).length) S.pantries = Array.isArray(d.pantries) ? d.pantries : [];
@@ -559,11 +561,94 @@ function buyHint(key, a) {
   if (d && a.vol >= 12 && /flour|sugar|chip|chocolate|chunk|oat|cocoa|nut|pecan|walnut|almond|raisin|cranberr|coconut|toffee|butterscotch/.test(key)) { const g = a.vol / 48 * d + a.wt; return g >= 225 ? `≈ ${(g / 453.6).toFixed(1)} lb` : `≈ ${Math.round(g)} g`; }
   return "";
 }
+/* ---------- ingredient matches ("vanilla almond bark" is bought as "white chocolate") ---------- */
+/* An ingredient's shopping key after matches: every name matched to "white chocolate" shares that key. */
+const canonKey = k => S.aliases && S.aliases[k] ? keyOf(S.aliases[k]) : k;
+/* Built-in groups of names that are the same thing to buy. Suggestions only; nothing is merged until someone says so. */
+const SYNONYMS = [
+  ["white chocolate", "white chocolate chips", "white baking chips", "white chips", "vanilla almond bark", "almond bark", "vanilla candy coating", "white candy coating", "white candy melts", "white chocolate candy coating", "white melting wafers", "white chocolate bark"],
+  ["chocolate almond bark", "chocolate candy coating", "chocolate candy melts", "chocolate melting wafers", "chocolate bark"],
+  ["shortening", "vegetable shortening", "crisco", "crisco shortening", "all vegetable shortening"],
+  ["semisweet chocolate chips", "semi sweet chocolate chips", "semisweet morsels", "semi sweet morsels", "semisweet chocolate morsels", "chocolate chips", "chocolate morsels", "toll house morsels", "semisweet chips"],
+  ["powdered sugar", "confectioners sugar", "confectioner sugar", "icing sugar", "10x sugar"],
+  ["baking soda", "bicarbonate of soda", "sodium bicarbonate", "bicarb"],
+  ["all purpose flour", "plain flour", "ap flour", "flour"],
+  ["heavy cream", "heavy whipping cream", "whipping cream", "double cream"],
+  ["cornstarch", "corn starch", "cornflour"],
+  ["light corn syrup", "corn syrup", "karo", "karo syrup"],
+  ["sprinkles", "jimmies", "rainbow sprinkles"],
+  ["crispy rice cereal", "rice krispies", "rice krispies cereal", "rice cereal", "puffed rice cereal"],
+  ["vanilla extract", "pure vanilla extract", "vanilla"],
+  ["old fashioned oats", "rolled oats", "old fashioned rolled oats", "oats", "oatmeal"],
+  ["molasses", "unsulphured molasses", "unsulfured molasses"],
+  ["unsweetened cocoa powder", "cocoa powder", "cocoa", "natural cocoa powder"],
+  ["granulated sugar", "white sugar", "sugar", "cane sugar"],
+  ["mini marshmallows", "miniature marshmallows", "marshmallows"],
+  ["butterscotch chips", "butterscotch morsels"],
+  ["peanut butter chips", "peanut butter morsels"],
+  ["shredded coconut", "sweetened shredded coconut", "flaked coconut", "coconut flakes", "coconut"],
+  ["cream of tartar", "potassium bitartrate"],
+  ["egg", "eggs", "large egg", "large eggs"],
+  ["egg yolk", "egg yolks", "large egg yolk", "large egg yolks"],
+  ["egg white", "egg whites", "large egg white", "large egg whites"],
+];
+const looseName = n => keyOf(n).replace(/-/g, " ").split(" ").filter(w => w && !ING_FILLER.has(w)).join(" ");
+const SYN_INDEX = new Map(SYNONYMS.flatMap((g, i) => g.map(n => [looseName(n), i])));
+const pairId = keys => [...keys].sort().join("|");
+/* Groups of items on this list that look like the same purchase: identical apart from spelling, or in the same built-in group. */
+function builtinMatchSuggestions(groups) {
+  const items = groups.filter(g => !g.covered).flatMap(g => g.items).concat(groups.filter(g => g.covered).flatMap(g => g.items));
+  const byKey = new Map();
+  for (const it of items) {
+    const loose = looseName(it.item), syn = SYN_INDEX.get(loose);
+    const k = syn != null ? `syn:${syn}` : `loose:${loose}`;
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(it);
+  }
+  const out = [];
+  for (const [k, its] of byKey) {
+    if (its.length < 2) continue;
+    const id = pairId(its.map(i => i.key)); if ((S.aliasNo || []).includes(id)) continue;
+    const named = k.startsWith("syn:") ? SYNONYMS[Number(k.slice(4))][0] : its[0].item;
+    out.push({ id, items: its, shopFor: named, why: k.startsWith("syn:") ? "Usually the same thing to buy" : "Same ingredient, written differently" });
+  }
+  return out;
+}
+/* Claude's suggestions (from the "Ask Claude" button), matched up with the items on the list now. */
+function aiMatchSuggestions(groups) {
+  const all = groups.flatMap(g => g.items), out = [];
+  for (const g of S.aiMatches || []) {
+    const its = all.filter(it => g.items.some(n => keyOf(n) === it.key || it.names.some(x => keyOf(x) === keyOf(n)) || keyOf(it.item) === keyOf(n)));
+    const uniq = [...new Map(its.map(i => [i.key, i])).values()];
+    if (uniq.length < 2) continue;
+    const id = pairId(uniq.map(i => i.key)); if ((S.aliasNo || []).includes(id)) continue;
+    out.push({ id, items: uniq, shopFor: g.shopFor, why: g.why, ai: true });
+  }
+  return out;
+}
+let aliasTimer = null;
+function saveAliases() {
+  clearTimeout(aliasTimer);
+  aliasTimer = setTimeout(async () => { try { const d = await api("PUT", "/api/aliases", { aliases: S.aliases, aliasNo: S.aliasNo }); S.aliases = d.aliases; S.aliasNo = d.aliasNo; } catch (e) { writeErr(e); } aliasTimer = null; }, 200);
+  render();
+}
+/* Match items (each a shopping line, possibly already a group) under one name to shop for. */
+function matchItems(items, shopFor) {
+  const label = shopFor.trim(); if (!label) return;
+  const keys = new Set(items.flatMap(it => [...(it.raws || []), it.key]));
+  const olds = new Set(items.map(it => it.item));
+  for (const [k, v] of Object.entries(S.aliases)) if (olds.has(v) || keys.has(keyOf(v))) keys.add(k); // re-point earlier matches too
+  for (const k of keys) S.aliases[k] = label;
+  if (S.aliases[keyOf(label)] === label) delete S.aliases[keyOf(label)]; // the shop-for name maps to itself already
+  saveAliases();
+  toast(`Shopping for these as “${label}”`);
+}
+function unmatchName(raw) { delete S.aliases[raw]; saveAliases(); }
 /* Pantry entries match a shopping item by name; "flour" in the pantry also matches "all-purpose flour" on the list. */
 function pantryFor(key) {
   const items = shopPantries().flatMap(p => p.items || []);
-  const exact = items.filter(p => keyOf(p.item) === key && p.qty != null && p.qty !== "");
-  const rows = exact.length ? exact : items.filter(p => { const k = keyOf(p.item); return k && p.qty != null && p.qty !== "" && (key.endsWith(" " + k) || k.endsWith(" " + key)); });
+  const exact = items.filter(p => canonKey(keyOf(p.item)) === key && p.qty != null && p.qty !== "");
+  const rows = exact.length ? exact : items.filter(p => { const k = canonKey(keyOf(p.item)); return k && p.qty != null && p.qty !== "" && (key.endsWith(" " + k) || k.endsWith(" " + key)); });
   if (!rows.length) return null;
   const acc = { vol: 0, wt: 0, each: 0, pinch: 0 };
   rows.forEach(p => addAmount(acc, num(p.qty), p.unit));
@@ -591,9 +676,10 @@ function shopping(bakerFilter) {
   for (const { r, scale, baker, bake } of sels) {
     if (bakerFilter && baker !== bakerFilter) continue;
     for (const ing of (r.ingredients || [])) {
-      const k = keyOf(ing.item); if (!k) continue;
+      const raw = keyOf(ing.item), k = canonKey(raw); if (!k) continue;
       let e = map.get(k);
-      if (!e) { e = { key: k, item: ing.item, category: CATS.includes(ing.category) ? ing.category : "Other", need: { vol: 0, wt: 0, each: 0, pinch: 0 }, asNeeded: false, from: new Set() }; map.set(k, e); }
+      if (!e) { e = { key: k, item: S.aliases[raw] || ing.item, category: CATS.includes(ing.category) ? ing.category : "Other", need: { vol: 0, wt: 0, each: 0, pinch: 0 }, asNeeded: false, from: new Set(), names: new Set(), raws: new Set() }; map.set(k, e); }
+      e.names.add(ing.item.trim()); e.raws.add(raw);
       e.from.add(multi ? `${r.name} (${bake})` : r.name);
       if (ing.qty == null || ing.qty === "") { e.asNeeded = true; continue; }
       addAmount(e.need, num(ing.qty) * scale, ing.unit);
@@ -610,7 +696,7 @@ function shopping(bakerFilter) {
       else status = amountText(buy, e.key) ? "partial" : "covered";
     }
     const buyText = amountText(buy, e.key) || (e.asNeeded && !have ? "as needed" : "");
-    return { ...e, amount, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from] };
+    return { ...e, amount, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
   });
   return CATS.map(c => ({ cat: c, items: list.filter(e => e.category === c && e.status !== "covered").sort((a, b) => a.item.localeCompare(b.item)) }))
     .filter(g => g.items.length)
@@ -676,7 +762,10 @@ function viewSettings() {
   const confirm = S.confirmPerson ? `<div class="confirm"><span>Remove ${esc(personName(S.confirmPerson))}? They'll be signed out and can't sign in again unless re-added.</span><button class="btn danger solid sm" data-act="person-del-yes">Remove</button><button class="btn sm" data-act="person-del-no">Keep</button></div>` : "";
   const prefs = `<section class="panel"><div class="panel-head"><h2>Your preferences</h2></div>
     <label class="field" style="max-width:320px"><span class="label">Units ${help("unitsDefault", "Default units")}</span><select id="pref-units" data-change="pref-units">${UNIT_MODES.map(([k, l]) => `<option value="${k}" ${(S.prefs?.units || "asis") === k ? "selected" : ""}>${k === "asis" ? "As written in the recipe" : k === "us" ? "US: cups and spoons" : "Metric: grams and ml"}</option>`).join("")}</select></label></section>`;
-  return `<div class="page-head"><div><h1>Settings</h1><p class="muted">Signed in as ${esc(S.me.name || S.me.email)}</p></div><button class="btn" data-act="logout">Sign out</button></div>${prefs}
+  const groupsByLabel = Object.entries(S.aliases || {}).reduce((m, [k, v]) => { (m[v] ||= []).push(k); return m; }, {});
+  const matches = `<section class="panel"><div class="panel-head"><h2>Ingredient matches ${help("matches", "Ingredient matches")}</h2><span class="muted">${Object.keys(groupsByLabel).length}</span></div>
+    ${Object.keys(groupsByLabel).length ? Object.entries(groupsByLabel).sort(([a], [b]) => a.localeCompare(b)).map(([label, keys]) => `<div class="match-row"><b>${esc(label)}</b><span>${keys.map(k => `<span class="chip">${esc(k)} <button class="x-mini" data-act="unmatch" data-raw="${esc(k)}" aria-label="Stop matching ${esc(k)}">✕</button></span>`).join(" ")}</span></div>`).join("") : `<p class="muted" style="font-size:.9rem">None yet. Match ingredients on the Shopping tab, like “Crisco” to “shortening”.</p>`}</section>`;
+  return `<div class="page-head"><div><h1>Settings</h1><p class="muted">Signed in as ${esc(S.me.name || S.me.email)}</p></div><button class="btn" data-act="logout">Sign out</button></div>${prefs}${matches}
     <section class="panel"><div class="panel-head"><h2>Who can sign in ${help("signIn", "Who can sign in")}</h2><span class="muted">${S.people.length} ${S.people.length === 1 ? "person" : "people"}</span></div>
       <p class="muted" style="font-size:.9rem">Anyone on this list can sign in with an emailed code. Names show up as recipe owners and bakers. Each person is linked to a pantry, and new bakes they start use it. People who share a kitchen can share a pantry. Add and rename pantries on the Shopping tab.</p>
       <div>${rows}</div>${confirm}
@@ -919,17 +1008,35 @@ function viewShopping() {
   let list;
   if (!sel.length) list = `<div class="empty"><h2>No recipes picked yet</h2><p class="muted">Add cookies to the bake plan and their ingredients are combined here, scaled to your batch sizes, minus what's already in your pantry.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>`;
   else {
-    const groups = shopping(f), have = S.plan.have || {};
+    const groups = shopping(f), have = S.plan.have || {}, allItems = groups.flatMap(g => g.items);
+    S.lastSugg = [...new Map([...builtinMatchSuggestions(groups), ...aiMatchSuggestions(groups)].map(x => [x.id, x])).values()];
     const toBuy = groups.filter(g => !g.covered), total = toBuy.reduce((a, g) => a + g.items.length, 0), got = toBuy.reduce((a, g) => a + g.items.filter(e => have[e.key]).length, 0);
     list = `<section class="panel"><div class="panel-head"><h2>${total} to buy</h2><span class="muted">${got} in the cart</span></div>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
       const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
       const fromTxt = esc(e.from.join(" · "));
       const pantryTxt = e.status === "partial" ? `Need ${esc(e.amount)} · pantry has ${esc(e.haveText)}` : e.status === "check" ? `Pantry has ${esc(e.haveText)}; check whether that's enough` : e.status === "covered" ? `Need ${esc(e.amount)} · pantry has ${esc(e.haveText)}` : "";
       const amt = e.status === "covered" ? "✓ covered" : (e.status === "partial" ? e.buyText : e.amount);
-      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="from" style="color:var(--good)">${pantryTxt}</div>` : ""}</div><div class="amt">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
+      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="from" style="color:var(--good)">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
     }).join("")}</div>`).join("")}</section>`;
   }
-  return head + scopeBar + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
+  return head + scopeBar + (sel.length ? viewMatchPanel() : "") + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
+}
+/* Under a shopping line: which names were merged into it (each can be undone), and a "Match…" picker. */
+function matchBits(e, allItems) {
+  const incl = e.names.length ? `<div class="from match-incl">Includes ${e.names.map(n => `<span class="chip">${esc(n)} <button class="x-mini" data-act="unmatch" data-raw="${esc(keyOf(n))}" aria-label="Stop matching ${esc(n)} to ${esc(e.item)}">✕</button></span>`).join(" ")}</div>` : "";
+  if (S.matching === e.key) {
+    const others = allItems.filter(x => x.key !== e.key).sort((a, b) => a.item.localeCompare(b.item));
+    return incl + `<div class="match-pick"><select id="match-sel" class="inp" aria-label="Match ${esc(e.item)} to"><option value="">Same thing as…</option>${others.map(x => `<option value="${esc(x.key)}">${esc(x.item)}</option>`).join("")}</select><button class="btn sm primary" data-act="match-pick" data-key="${esc(e.key)}">Match</button><button class="btn sm ghost" data-act="match-cancel">Cancel</button></div>`;
+  }
+  return incl + `<button class="linkish match-start no-print" data-act="match-start" data-key="${esc(e.key)}">Match…</button>`;
+}
+function viewMatchPanel() {
+  const sugg = S.lastSugg || [];
+  const ask = S.aiMatchBusy ? `<span class="status"><span class="spin"></span>Claude is looking for matches…</span>` : `<button class="btn sm" data-act="ai-match">Ask Claude to find matches</button>`;
+  if (!sugg.length) return `<section class="panel matches no-print"><div class="match-empty"><span class="muted">Same thing on the list under different names, like “almond bark” and “white chocolate”? ${help("matches", "Ingredient matches")}</span>${ask}</div></section>`;
+  return `<section class="panel matches no-print"><div class="panel-head"><h2>Possible matches ${help("matches", "Ingredient matches")}</h2>${ask}</div>
+    ${sugg.map((m, i) => `<div class="match-sugg"><div style="min-width:0"><div>${m.items.map(it => `<b>${esc(it.item)}</b>`).join(" + ")}</div><div class="sub muted">${esc(m.why)}${m.ai ? " · suggested by Claude" : ""}</div></div>
+      <div class="match-acts"><label class="who">Shop for <input id="ms-${i}" class="inp" value="${esc(m.shopFor)}" maxlength="80"></label><button class="btn sm primary" data-act="match-yes" data-i="${i}">Match</button><button class="btn sm ghost" data-act="match-no" data-i="${i}">Not the same</button></div></div>`).join("")}</section>`;
 }
 function viewPantry() {
   const pan = curPantry(), pid = pantryIdOf(S.plan), used = shopPantries();
@@ -1414,6 +1521,22 @@ document.addEventListener("click", async e => {
   else if (a === "sugg-move") moveCookie(id, el.dataset.to, el.dataset.mix === "1");
   else if (a === "sugg-eve") { const v = S.plan.selections?.[id]; if (v) { v.mix = "eve"; savePlan(); toast("Set to mix the night before"); } }
   else if (a === "units") { S.units = el.dataset.mode; S.unitsTouched = true; render(); renderModal(); }
+  else if (a === "match-start") { S.matching = el.dataset.key; render(); $("#match-sel")?.focus(); }
+  else if (a === "match-cancel") { S.matching = null; render(); }
+  else if (a === "match-pick") {
+    const items = shopping(S.shopFilter).flatMap(g => g.items), me = items.find(x => x.key === el.dataset.key), other = items.find(x => x.key === $("#match-sel")?.value);
+    if (!me || !other) { toast("Pick what it's the same as."); return; }
+    S.matching = null; matchItems([me, other], other.item);
+  }
+  else if (a === "match-yes") { const m = S.lastSugg?.[Number(el.dataset.i)]; if (m) matchItems(m.items, $(`#ms-${el.dataset.i}`)?.value || m.shopFor); }
+  else if (a === "match-no") { const m = S.lastSugg?.[Number(el.dataset.i)]; if (m) { S.aliasNo = [...(S.aliasNo || []), m.id]; saveAliases(); } }
+  else if (a === "unmatch") { unmatchName(el.dataset.raw); toast("Unmatched"); }
+  else if (a === "ai-match") {
+    const items = shopping(S.shopFilter).flatMap(g => g.items), names = [...new Set(items.flatMap(it => [it.item, ...it.names]))];
+    S.aiMatchBusy = true; render();
+    try { const d = await api("POST", "/api/aliases/suggest", { names }); S.aiMatches = d.groups || []; S.aiMatchBusy = false; render(); if (!aiMatchSuggestions(shopping(S.shopFilter)).length) toast("Claude didn't find any more matches"); }
+    catch (err) { S.aiMatchBusy = false; writeErr(err); render(); }
+  }
   else if (a === "dupe-add") { S.modal.dupeOk = true; S.modal.dupeAsk = null; saveDraft($('[data-act="ed-save"]')); }
   else if (a === "dupe-filter") { S.dupeFilter = !S.dupeFilter; render(); }
   else if (a === "not-dupe") {

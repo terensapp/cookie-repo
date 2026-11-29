@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { db, getKV, setKV, IMAGE_DIR } from "./db.js";
 import * as auth from "./auth.js";
 import { sendCode } from "./email.js";
-import { extractRecipe, ExtractError } from "./extract.js";
+import { extractRecipe, suggestMatches, ExtractError } from "./extract.js";
 import { fetchRecipePage, fetchRecipeImage } from "./fetchPage.js";
 import { EXAMPLES } from "./examples.js";
 import { backupRoutes } from "./backup.js";
@@ -166,8 +166,31 @@ if (!db.prepare("SELECT 1 FROM bakes LIMIT 1").get()) {
 }
 
 app.get("/api/state", (req, res) => {
-  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, people: people(), recipes: allRecipes(), ...bakeState(req.email), pantries: getPantries() });
+  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []), people: people(), recipes: allRecipes(), ...bakeState(req.email), pantries: getPantries() });
 });
+
+/* Ingredient matches for shopping: { "vanilla almond bark": "white chocolate", ... } (ingredient key -> name to shop for),
+   plus pairs someone said aren't the same, so they aren't suggested again. Shared by the household. */
+app.put("/api/aliases", (req, res) => {
+  const { aliases, aliasNo } = req.body || {};
+  if (aliases !== undefined) {
+    if (!isPlainObject(aliases) || Object.keys(aliases).length > 2000) return res.status(400).json({ error: "Those matches couldn't be saved." });
+    setKV("aliases", Object.fromEntries(Object.entries(aliases).filter(([k, v]) => typeof v === "string" && k.length <= 120 && v.trim()).map(([k, v]) => [k, v.trim().slice(0, 80)])));
+  }
+  if (aliasNo !== undefined) {
+    if (!Array.isArray(aliasNo)) return res.status(400).json({ error: "Those matches couldn't be saved." });
+    setKV("aliasNo", aliasNo.filter((x) => typeof x === "string").slice(-2000).map((x) => x.slice(0, 400)));
+  }
+  res.json({ aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []) });
+});
+
+/* Claude suggests which shopping-list ingredients are the same thing to buy. */
+app.post("/api/aliases/suggest", wrap(async (req, res) => {
+  if (limit(`aliases:${req.email}`, 20, 3600_000)) return res.status(429).json({ error: "That's a lot of match checks for one hour. Try again later." });
+  const names = Array.isArray(req.body?.names) ? [...new Set(req.body.names.filter((n) => typeof n === "string").map((n) => n.trim().slice(0, 80)).filter(Boolean))].slice(0, 200) : [];
+  if (names.length < 2) return res.json({ groups: [] });
+  res.json({ groups: await suggestMatches(names) });
+}));
 
 /* Each person's own settings, e.g. which units recipes show in. */
 app.patch("/api/me/prefs", (req, res) => {
