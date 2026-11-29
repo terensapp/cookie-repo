@@ -1036,15 +1036,23 @@ function viewShopping() {
     const groups = shopping(f), have = S.plan.have || {}, allItems = groups.flatMap(g => g.items);
     S.lastSugg = [...new Map([...builtinMatchSuggestions(groups), ...aiMatchSuggestions(groups)].map(x => [x.id, x])).values()];
     const toBuy = groups.filter(g => !g.covered), total = toBuy.reduce((a, g) => a + g.items.length, 0), got = toBuy.reduce((a, g) => a + g.items.filter(e => have[e.key]).length, 0);
-    list = `<section class="panel"><div class="panel-head"><h2>${total} to buy</h2><span class="muted">${got} in the cart</span></div>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
+    const covered = groups.filter(g => g.covered).reduce((a, g) => a + g.items.length, 0), checks = toBuy.reduce((a, g) => a + g.items.filter(e => e.status === "check").length, 0);
+    list = `<section class="panel"><div class="panel-head"><h2>${total - checks} item${total - checks === 1 ? "" : "s"} to buy</h2><span class="muted">${[checks ? `${checks} to check` : "", covered ? `${covered} already in the pantry` : "", got ? `${got} in the cart` : ""].filter(Boolean).join(" · ")}</span></div>
+    <p class="muted shop-legend">Tick items as they go in the cart. ${shopPantries().length ? "Amounts already take the pantry into account." : "No pantry is set for this list, so these are the full amounts."}</p>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
       const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
       const fromTxt = esc(e.from.join(" · "));
       const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
-      const pantryTxt = !e.have ? "" : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
+      const usesPantry = shopPantries().length > 0;
+      const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
         : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · nothing to buy`
         : `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <span class="check-units">those units can't be compared, so check by eye</span>`;
-      const amt = e.status === "covered" ? "✓ covered" : (e.status === "partial" ? `buy ${e.buyText}` : e.amount);
-      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
+      // The right-hand side always says what to do: buy (how much), have it, or check.
+      const action = e.status === "covered" ? { cls: "have-it", txt: "✓ Have it" }
+        : e.status === "check" ? { cls: "check", txt: `Check: need ${e.amount}` }
+        : e.amount === "as needed" ? { cls: "buy", txt: "Buy if you're out" }
+        : { cls: "buy", txt: `Buy ${e.status === "partial" ? e.buyText : e.amount}` };
+      const amt = action.txt;
+      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div><div class="from">${fromTxt}</div>${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt ${action.cls}">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
     }).join("")}</div>`).join("")}</section>`;
   }
   return head + scopeBar + (sel.length ? viewMatchPanel() : "") + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
