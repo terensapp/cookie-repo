@@ -585,6 +585,7 @@ const SYNONYMS = [
   ["molasses", "unsulphured molasses", "unsulfured molasses"],
   ["unsweetened cocoa powder", "cocoa powder", "cocoa", "natural cocoa powder"],
   ["granulated sugar", "white sugar", "sugar", "cane sugar"],
+  ["light brown sugar", "brown sugar", "golden brown sugar"], // a recipe's plain "brown sugar" means light brown; dark stays separate
   ["mini marshmallows", "miniature marshmallows", "marshmallows"],
   ["butterscotch chips", "butterscotch morsels"],
   ["peanut butter chips", "peanut butter morsels"],
@@ -600,6 +601,16 @@ const MATCH_FILLER = new Set(["large", "small", "medium", "jumbo", "extra", "uns
 const looseName = n => keyOf(n).replace(/-/g, " ").split(" ").filter(w => w && !MATCH_FILLER.has(w)).join(" ");
 const SYN_INDEX = new Map(SYNONYMS.flatMap((g, i) => g.map(n => [looseName(n), i])));
 const pairId = keys => [...keys].sort().join("|");
+/* Two ingredient names are the same thing to buy if they're equal apart from words that don't matter ("all-purpose",
+   "large", "unsalted"), or in the same built-in group ("flour" / "all-purpose flour", "brown sugar" / "light brown sugar").
+   Words that do matter keep them apart: light vs dark, salted, milk vs semisweet, bread flour. */
+function sameThing(a, b) {
+  const la = looseName(a), lb = looseName(b);
+  if (!la || !lb) return false;
+  if (la === lb) return true;
+  const ga = SYN_INDEX.get(la), gb = SYN_INDEX.get(lb);
+  return ga != null && ga === gb;
+}
 /* Groups of items on this list that look like the same purchase: identical apart from spelling, or in the same built-in group. */
 function builtinMatchSuggestions(groups) {
   const items = groups.filter(g => !g.covered).flatMap(g => g.items).concat(groups.filter(g => g.covered).flatMap(g => g.items));
@@ -653,9 +664,10 @@ function unmatchName(raw) { delete S.aliases[raw]; saveAliases(); }
 function pantryFor(key) {
   const items = shopPantries().flatMap(p => p.items || []);
   const exact = items.filter(p => canonKey(keyOf(p.item)) === key && p.qty != null && p.qty !== "");
-  const rows = exact.length ? exact : items.filter(p => { const k = canonKey(keyOf(p.item)); return k && p.qty != null && p.qty !== "" && (key.endsWith(" " + k) || k.endsWith(" " + key)); });
+  // No exact name: only count pantry items that are the same thing (see sameThing), never "dark brown sugar" for "brown sugar".
+  const rows = exact.length ? exact : items.filter(p => p.qty != null && p.qty !== "" && sameThing(canonKey(keyOf(p.item)), key));
   if (!rows.length) return null;
-  const acc = { vol: 0, wt: 0, each: 0, pinch: 0 };
+  const acc = { vol: 0, wt: 0, each: 0, pinch: 0, names: [...new Set(rows.map(p => p.item.trim()))] };
   rows.forEach(p => addAmount(acc, num(p.qty), p.unit));
   return acc;
 }
@@ -666,7 +678,7 @@ const BUY_BY_WEIGHT = /flour|sugar|chip|chocolate|chunk|bark|candy|oat|cocoa|nut
 function oneUnit(key, a) {
   const d = densityOf(key); if (!a || !d || !(a.vol > 0.05 && a.wt > 0.5)) return a;
   const g = a.wt + a.vol / 48 * d;
-  return BUY_BY_WEIGHT.test(key) ? { ...a, vol: 0, wt: g } : { ...a, vol: g / d * 48, wt: 0 };
+  return BUY_BY_WEIGHT.test(key) ? { ...a, vol: 0, wt: g } : { ...a, vol: g / d * 48, wt: 0 }; // keeps a.names
 }
 /* The same amount in the other kind of unit (cups <-> weight), to compare with a pantry measured differently. */
 function otherUnit(key, a, like) {
@@ -720,8 +732,9 @@ function shopping(bakerFilter) {
       else status = amountText(buy, e.key) ? "partial" : "covered";
     }
     const buyText = amountText(buy, e.key) || (e.asNeeded && !have ? "as needed" : "");
-    const alt = have && otherUnit(e.key, e.need, have), needAlt = !alt ? "" : S.units === "metric" ? amountText(alt, e.key) : alt.wt ? `about ${fmtWt(alt.wt)}` : `about ${fmtVol(alt.vol)}`;
-    return { ...e, amount, needAlt, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
+    const counted = (have?.names || []).filter(n => keyOf(n) !== e.key && keyOf(n) !== keyOf(e.item));
+    const alt = have && otherUnit(e.key, e.need, have), needAlt = !alt ? "" : S.units === "metric" ? amountText(alt, e.key) : alt.wt ? `about ${alt.wt >= 450 ? fmtWt(alt.wt) : `${frac(Math.max(0.25, Math.round(alt.wt / 28.35 * 4) / 4))} oz`}` : `about ${fmtVol(alt.vol)}`;
+    return { ...e, amount, needAlt, counted, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
   });
   return CATS.map(c => ({ cat: c, items: list.filter(e => e.category === c && e.status !== "covered").sort((a, b) => a.item.localeCompare(b.item)) }))
     .filter(g => g.items.length)
@@ -1043,9 +1056,9 @@ function viewShopping() {
       const fromTxt = esc(e.from.join(" · "));
       const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
       const usesPantry = shopPantries().length > 0;
-      const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
-        : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · nothing to buy`
-        : `${needTxt} · pantry has <b>${esc(e.haveText)}</b> · <span class="check-units">those units can't be compared, so check by eye</span>`;
+      const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
+        : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · nothing to buy`
+        : `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <span class="check-units">those units can't be compared, so check by eye</span>`;
       // The right-hand side always says what to do: buy (how much), have it, or check.
       const action = e.status === "covered" ? { cls: "have-it", txt: "✓ Have it" }
         : e.status === "check" ? { cls: "check", txt: `Check: need ${e.amount}` }
