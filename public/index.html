@@ -284,9 +284,20 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body.printing-recipe > *:not(#print-root){display:none !important}
   body.printing-recipe #print-root{display:block}
-  body.printing-page header.top,body.printing-page #modal,body.printing-page #toast,body.printing-page .btn,body.printing-page .toggle,body.printing-page .no-print,body.printing-page .bake-tabs,body.printing-page .banner,body.printing-page .x,.help,#help-tip{display:none !important}
-  body.printing-page .panel{box-shadow:none;border:1px solid #ccc;break-inside:avoid-page}
-  body.printing-page .task{break-inside:avoid}
+  body.printing-recipe,body.printing-recipe html{padding:0 !important;margin:0 !important}
+  body.printing-page header.top,body.printing-page #modal,body.printing-page #toast,body.printing-page .btn,body.printing-page .toggle,body.printing-page .no-print,body.printing-page .bake-tabs,body.printing-page .banner,body.printing-page .x,body.printing-page .move-sel,body.printing-page .match-start,.help,#help-tip{display:none !important}
+  /* Big boxes must be allowed to run across pages (otherwise one taller than what's left of page 1 jumps to page 2,
+     leaving page 1 with just the title). Side-by-side layouts print stacked, since grids and flex rows don't split well.
+     Only small pieces are kept together. */
+  body.printing-page main{display:block;padding:0}
+  body.printing-page main > * + *{margin-top:14px}
+  body.printing-page .panel{display:block;box-shadow:none;border:1px solid #ccc;break-inside:auto}
+  body.printing-page .panel > * + *{margin-top:10px}
+  body.printing-page .two{display:block}
+  body.printing-page .two > * + *{margin-top:14px}
+  body.printing-page .chart-scroll{overflow:visible}
+  body.printing-page .task,body.printing-page .shop-row,body.printing-page .sel-row,body.printing-page .who-row,body.printing-page .note,body.printing-page .tempgroup,body.printing-page .panel-head{break-inside:avoid}
+  body.printing-page h1,body.printing-page h2,body.printing-page h3,body.printing-page .panel-head{break-after:avoid}
   body.printing-page select{appearance:none;-webkit-appearance:none;border:0;background:none;padding:0;font-weight:600}
 }
 .sugg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
