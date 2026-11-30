@@ -86,7 +86,7 @@ const HELP = {
   lighten: "Cookies that would shorten bake day most if they moved to a prebake, measured by re-planning the day without them. “Bake at” moves the whole cookie; “Mix at” has the prebake make the dough and the main bake bake it.",
   makeAhead: "What to do before bake day: doughs that need a long chill or that you chose to mix the night before.",
   ovenSharing: "Cookies that bake at the same temperature can share the oven. Different temperatures bake one after another, lowest first.",
-  who: "Each baker's cookies, sheets, mixing time and busy window. “Show tasks” lists just that person's steps.",
+  who: "Each baker's cookies, sheets, mixing time and busy window. “Show tasks” lists just that person's steps. “Print baker sheets” prints one page per person with their cookies, night-before jobs, timed steps with tick boxes, what to gather, and notes from last time.",
   showBaker: "Pick a person to focus on their tasks. Tick “Hide everyone else's tasks” for a clean personal list.",
   storing: "How each mix-only dough should wait for the main bake: fridge if it keeps long enough, freezer if it doesn't.",
   bakeNotes: "Notes about this bake as a whole: what ran out, what to change next year.",
@@ -980,9 +980,28 @@ function viewWho(sc, ev) {
     const active = S.bakerFilter === email && email;
     return `<div class="who-row ${email ? "" : "unassigned"} ${active ? "on" : ""}"><div style="min-width:0"><div class="nm">${email ? esc(personName(email)) : "No baker yet"}</div>
       <div class="sub">${its.map(i => `<span class="dot" style="background:var(--c${i.color})"></span>${esc(i.r.name)}`).join(" ")}</div><div class="sub">${facts}</div></div>
-      ${email ? `<button class="btn sm ${active ? "primary" : ""}" data-act="who-show" data-email="${esc(email)}">${active ? "Showing" : "Show tasks"}</button>` : `<span class="muted" style="font-size:.85rem">Assign above</span>`}</div>`;
+      <span class="who-acts">${email ? `<button class="btn sm ${active ? "primary" : ""}" data-act="who-show" data-email="${esc(email)}">${active ? "Showing" : "Show tasks"}</button><button class="btn sm ghost" data-act="print-baker" data-email="${esc(email)}">Print sheet</button>` : `<span class="muted" style="font-size:.85rem">Assign above</span>`}</span></div>`;
   }).join("");
-  return `<div class="who-box"><span class="label">Who's doing what ${help("who", "Who's doing what")}</span>${rows}</div>`;
+  return `<div class="who-box"><div class="who-head"><span class="label">Who's doing what ${help("who", "Who's doing what")}</span><button class="btn sm" data-act="print-bakers">Print baker sheets</button></div>${rows}</div>`;
+}
+/* Every timed step of the day, in order. Each step lists the cookies (and so the bakers) it's for. */
+function agendaEvents(sc) {
+  const ev = [];
+  for (const it of sc.today) ev.push({ t: it.mixStart, its: [it], txt: `<b>Mix ${esc(it.r.name)} dough</b>${it.scale !== 1 ? ` (${scaleLabel(it.scale)})` : ""}`, sub: it.chill ? `${fmtDur(it.prep)}, then chill until ${fmtT(it.ready)}` : `${fmtDur(it.prep)}` });
+  if (sc.before.length) ev.push({ t: sc.T0, its: sc.before, txt: `Take the make-ahead dough out of the fridge`, sub: sc.before.map(i => i.r.name + (i.fromBake ? ` (from ${i.fromBake.name})` : "")).join(", ") + ". Let stiff dough sit 10 min before scooping or rolling." });
+  for (const it of sc.stored || []) ev.push({ t: it.mixEnd, its: [it], txt: `${it.store.how === "freezer" ? "Wrap and freeze" : "Wrap and refrigerate"} the ${esc(it.r.name)} dough`, sub: `It bakes on ${fmtDay(parseDate(sc.main.bakeDate))} at ${sc.main.name}.` });
+  for (const e of sc.ovenEvents) {
+    const its = sc.rounds.filter(r => r.oven === e.oven && r.start >= e.end - 1).slice(0, 1).flatMap(r => r.groups.map(g => g.it));
+    ev.push({ t: e.start, its, txt: e.kind === "preheat" ? `Preheat ${sc.nOv > 1 ? `oven ${e.oven + 1}` : "the oven"} to ${e.temp}°F` : `${e.temp > e.from ? "Turn up" : "Turn down"} ${sc.nOv > 1 ? `oven ${e.oven + 1}` : "the oven"} to ${e.temp}°F`, sub: e.kind === "adjust" ? `Give it ${fmtDur(e.end - e.start)} to settle.` : "" });
+  }
+  for (const r of sc.rounds) {
+    const bakes = r.groups.map(g => g.it.bake), mixed = Math.max(...bakes) !== Math.min(...bakes);
+    ev.push({ t: r.start, its: r.groups.map(g => g.it), txt: `${r.groups.map(g => `${g.n} sheet${g.n > 1 ? "s" : ""} ${esc(g.it.r.name)}`).join(" + ")} in${sc.nOv > 1 ? ` oven ${r.oven + 1}` : ""}`, sub: mixed ? r.groups.map(g => `${g.it.r.name}: ${g.it.bake} min`).join(" · ") : `${r.temp}°F · ${r.end - r.start} min, out at ${fmtT(r.end)}` });
+  }
+  for (const it of sc.items) if (it.deco && it.firstIn != null) ev.push({ t: it.coolEnd, its: [it], txt: `Decorate ${esc(it.r.name)}`, sub: `${fmtDur(it.deco)}${it.r.decorating ? ` · ${it.r.decorating}` : ""}` });
+  ev.push({ t: sc.end, its: [], txt: sc.mixOnly ? `<b>All doughs mixed</b>` : `<b>Everything's done</b>`, sub: "" });
+  ev.sort((a, b) => a.t - b.t);
+  return ev;
 }
 function viewTimeline(sc) {
   const t0 = sc.T0, t1 = Math.max(sc.end, t0 + 60), span = t1 - t0;
@@ -1004,22 +1023,8 @@ function viewTimeline(sc) {
     rows += `<div class="lane-label" title="${esc(it.r.name)}"><span class="dot" style="background:var(--c${it.color})"></span>${esc(it.r.name)}</div><div class="track">${b}</div>`;
   }
   // agenda
-  const ev = [];
+  const ev = agendaEvents(sc);
   const tag = its => { const names = [...new Set(its.map(i => i.baker))]; return { bakers: names, html: names.filter(Boolean).map(b => `<span class="baker">${esc(personName(b))}</span>`).join("") }; };
-  for (const it of sc.today) ev.push({ t: it.mixStart, its: [it], txt: `<b>Mix ${esc(it.r.name)} dough</b>${it.scale !== 1 ? ` (${scaleLabel(it.scale)})` : ""}`, sub: it.chill ? `${fmtDur(it.prep)}, then chill until ${fmtT(it.ready)}` : `${fmtDur(it.prep)}` });
-  if (sc.before.length) ev.push({ t: sc.T0, its: sc.before, txt: `Take the make-ahead dough out of the fridge`, sub: sc.before.map(i => i.r.name + (i.fromBake ? ` (from ${i.fromBake.name})` : "")).join(", ") + ". Let stiff dough sit 10 min before scooping or rolling." });
-  for (const it of sc.stored || []) ev.push({ t: it.mixEnd, its: [it], txt: `${it.store.how === "freezer" ? "Wrap and freeze" : "Wrap and refrigerate"} the ${esc(it.r.name)} dough`, sub: `It bakes on ${fmtDay(parseDate(sc.main.bakeDate))} at ${sc.main.name}.` });
-  for (const e of sc.ovenEvents) {
-    const its = sc.rounds.filter(r => r.oven === e.oven && r.start >= e.end - 1).slice(0, 1).flatMap(r => r.groups.map(g => g.it));
-    ev.push({ t: e.start, its, txt: e.kind === "preheat" ? `Preheat ${sc.nOv > 1 ? `oven ${e.oven + 1}` : "the oven"} to ${e.temp}°F` : `${e.temp > e.from ? "Turn up" : "Turn down"} ${sc.nOv > 1 ? `oven ${e.oven + 1}` : "the oven"} to ${e.temp}°F`, sub: e.kind === "adjust" ? `Give it ${fmtDur(e.end - e.start)} to settle.` : "" });
-  }
-  for (const r of sc.rounds) {
-    const bakes = r.groups.map(g => g.it.bake), mixed = Math.max(...bakes) !== Math.min(...bakes);
-    ev.push({ t: r.start, its: r.groups.map(g => g.it), txt: `${r.groups.map(g => `${g.n} sheet${g.n > 1 ? "s" : ""} ${esc(g.it.r.name)}`).join(" + ")} in${sc.nOv > 1 ? ` oven ${r.oven + 1}` : ""}`, sub: mixed ? r.groups.map(g => `${g.it.r.name}: ${g.it.bake} min`).join(" · ") : `${r.temp}°F · ${r.end - r.start} min, out at ${fmtT(r.end)}` });
-  }
-  for (const it of sc.items) if (it.deco && it.firstIn != null) ev.push({ t: it.coolEnd, its: [it], txt: `Decorate ${esc(it.r.name)}`, sub: `${fmtDur(it.deco)}${it.r.decorating ? ` · ${it.r.decorating}` : ""}` });
-  ev.push({ t: sc.end, its: [], txt: sc.mixOnly ? `<b>All doughs mixed</b>` : `<b>Everything's done</b>`, sub: "" });
-  ev.sort((a, b) => a.t - b.t);
   const f = S.bakerFilter;
   const agenda = ev.map(e => { const t = tag(e.its); const dim = f && e.its.length && !t.bakers.includes(f); if (dim && S.hideOthers) return ""; return `<div class="task ${dim ? "dim" : ""}"><span class="when">${fmtT(e.t)}</span><p>${e.txt}${t.html}</p>${e.sub ? `<span class="sub">${esc(e.sub)}</span>` : ""}</div>`; }).join("");
   const bakers = [...new Set(sc.items.map(i => i.baker).filter(Boolean))];
@@ -1488,6 +1493,39 @@ function printRecipe(r) {
     <p class="foot">Cookie Repo · printed ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}${r.owner ? ` · ${esc(personName(r.owner))}'s recipe` : ""}</p></article>`;
   runPrint("printing-recipe", r.name);
 }
+/* One printed page per baker: their cookies, what to do beforehand, their timed steps, what to gather, and old notes. */
+function printBakerSheets(only) {
+  const P = S.plan, sc = schedule(P); if (!sc) { toast("Add cookies to the plan first."); return; }
+  const ev = agendaEvents(sc), day = fmtDay(parseDate(P.bakeDate));
+  const bakers = [...new Set(sc.items.map(i => i.baker || ""))].filter(b => only == null || b === only).sort((a, b) => (a === "") - (b === "") || personName(a).localeCompare(personName(b)));
+  const eve = (() => { const d = parseDate(P.bakeDate); d.setDate(d.getDate() - 1); return fmtDay(d); })();
+  const pages = bakers.map(email => {
+    const mine = sc.items.filter(i => (i.baker || "") === email), who = email ? personName(email) : "No baker yet";
+    const cookies = mine.map(it => `<tr><td><b>${esc(it.r.name)}</b>${it.fromBake ? `<br><small>dough from ${esc(it.fromBake.name)}</small>` : it.mixOnly ? `<br><small>mix only; bakes at ${esc(sc.main?.name || "the main bake")}</small>` : ""}</td><td>${esc(scaleLabel(it.scale))}</td><td>${it.count}</td><td>${it.mixOnly ? "–" : `${it.sheets} × ${it.per}`}</td><td>${it.mixOnly ? "–" : `${it.temp}°F, ${it.bake} min`}</td></tr>`).join("");
+    const before = mine.filter(it => it.ahead || it.fromBake).map(it => it.fromBake
+      ? (it.store?.how === "freezer" ? `<li><b>${esc(eve)}, evening:</b> move the ${esc(it.r.name)} dough from the freezer to the fridge to thaw. It was mixed at ${esc(it.fromBake.name)}.</li>` : `<li>The ${esc(it.r.name)} dough comes from ${esc(it.fromBake.name)}; have it in the fridge.</li>`)
+      : `<li><b>${esc(eve)}, evening:</b> mix the ${esc(it.r.name)} dough (${fmtDur(it.prep)}), wrap and refrigerate.${it.ahead === "required" ? ` It needs ${fmtDur(it.chill)} of chilling.` : ""}</li>`).join("");
+    const steps = ev.filter(e => e.its.some(i => (i.baker || "") === email)).map(e => {
+      const others = [...new Set(e.its.map(i => i.baker || "").filter(b => b !== email))].map(b => b ? personName(b) : "unassigned");
+      // The shared "take the dough out" step: on a personal sheet, list only this person's doughs.
+      const sub = /^Take the make-ahead dough/.test(e.txt) ? e.its.filter(i => (i.baker || "") === email).map(i => i.r.name + (i.fromBake ? ` (from ${i.fromBake.name})` : "")).join(", ") + ". Let stiff dough sit 10 min before scooping or rolling." : e.sub;
+      return `<tr><td class="t">${fmtT(e.t)}</td><td class="box">☐</td><td>${e.txt}${others.length ? ` <small>(with ${esc(others.join(", "))})</small>` : ""}${sub ? `<br><small>${esc(sub)}</small>` : ""}</td></tr>`;
+    }).join("");
+    const span = (() => { const ts = ev.filter(e => e.its.some(i => (i.baker || "") === email)).map(e => e.t), ends = mine.map(i => i.mixOnly ? i.mixEnd : (i.decoEnd ?? i.coolEnd ?? i.mixEnd)); return ts.length ? `${fmtT(Math.min(...ts))} – ${fmtT(Math.max(...ends, ...ts))}` : ""; })();
+    const gather = mine.filter(it => !it.fromBake).map(it => `<div class="bs-ing"><h4>${esc(it.r.name)}${it.scale !== 1 ? ` (${esc(scaleLabel(it.scale))})` : ""}</h4><ul>${(it.r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * it.scale; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span> ${esc(g.item)}${g.prep ? `, ${esc(g.prep)}` : ""}</li>`; }).join("")}</ul></div>`).join("");
+    const notes = mine.flatMap(it => [...(it.r.notes || [])].slice(-2).reverse().map(n => `<li><b>${esc(it.r.name)}:</b> ${esc(n.text)} <small>(${esc(noteStamp(n))})</small></li>`)).join("");
+    return `<article class="bsheet"><header><h1>${esc(who)}${email ? "'s" : ":"} bake-day plan</h1><p>${esc(P.name || "Bake")} · ${esc(day)}${span ? ` · your steps ${esc(span)}` : ""}</p></header>
+      <h2>Your cookies</h2><table class="bs-cookies"><thead><tr><th>Cookie</th><th>Batch</th><th>Makes</th><th>Sheets</th><th>Oven</th></tr></thead><tbody>${cookies}</tbody></table>
+      ${before ? `<h2>Before bake day</h2><ul class="bs-before">${before}</ul>` : ""}
+      <h2>${sc.mixOnly ? "Mixing day" : "Bake day"}, ${esc(day)}</h2><table class="bs-steps">${steps || `<tr><td>No timed steps.</td></tr>`}</table>
+      ${gather ? `<h2>Gather first</h2><div class="bs-gather">${gather}</div>` : ""}
+      ${notes ? `<h2>Notes from last time</h2><ul class="bs-notes">${notes}</ul>` : ""}
+      <p class="foot">Cookie Repo · printed ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</p></article>`;
+  });
+  if (!pages.length) { toast("No cookies for that baker."); return; }
+  $("#print-root").innerHTML = pages.join("");
+  runPrint("printing-recipe", only != null ? `${only ? personName(only) : "Unassigned"} bake plan` : `${P.name || "Bake"} baker sheets`);
+}
 async function runPrint(cls, title) {
   // Wait (briefly) for any photo on the printout to load, so it isn't blank.
   await Promise.race([Promise.all([...document.querySelectorAll("#print-root img")].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; }))), new Promise(r => setTimeout(r, 4000))]);
@@ -1573,6 +1611,8 @@ document.addEventListener("click", async e => {
   else if (a === "reload-page") { await settlePlan(); location.reload(); }
   else if (a === "link-edit") { S.editLink = id; renderModal(); $("#link-input")?.focus(); }
   else if (a === "link-cancel") { S.editLink = null; renderModal(); }
+  else if (a === "print-bakers") printBakerSheets();
+  else if (a === "print-baker") printBakerSheets(el.dataset.email);
   else if (a === "who-show") { const em = el.dataset.email; if (S.bakerFilter === em) { S.bakerFilter = ""; S.hideOthers = false; } else { S.bakerFilter = em; S.hideOthers = true; } render(); }
   else if (a === "print-recipe") { const r = getR(id); if (r) printRecipe(r); }
   else if (a === "print-page") runPrint("printing-page", S.tab === "shopping" ? `${S.plan.name || "Shopping"} shopping list` : S.plan.name || "Bake plan");
