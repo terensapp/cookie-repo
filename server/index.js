@@ -166,7 +166,7 @@ if (!db.prepare("SELECT 1 FROM bakes LIMIT 1").get()) {
 }
 
 app.get("/api/state", (req, res) => {
-  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []), people: people(), recipes: allRecipes(), ...bakeState(req.email), pantries: getPantries() });
+  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []), stores: getKV("stores", {}), people: people(), recipes: allRecipes(), ...bakeState(req.email), pantries: getPantries() });
 });
 
 /* Ingredient matches for shopping: { "vanilla almond bark": "white chocolate", ... } (ingredient key -> name to shop for),
@@ -184,12 +184,20 @@ app.put("/api/aliases", (req, res) => {
   res.json({ aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []) });
 });
 
+/* Where the household buys an ingredient when it's on the list: { "all-purpose flour": "costco", "sprinkles": "grocery" }. */
+app.put("/api/stores", (req, res) => {
+  const stores = req.body?.stores;
+  if (!isPlainObject(stores) || Object.keys(stores).length > 2000) return res.status(400).json({ error: "That couldn't be saved." });
+  setKV("stores", Object.fromEntries(Object.entries(stores).filter(([k, v]) => k.length <= 120 && ["costco", "grocery"].includes(v))));
+  res.json({ stores: getKV("stores", {}) });
+});
+
 /* Claude suggests which shopping-list ingredients are the same thing to buy. */
 app.post("/api/aliases/suggest", wrap(async (req, res) => {
   if (limit(`aliases:${req.email}`, 20, 3600_000)) return res.status(429).json({ error: "That's a lot of match checks for one hour. Try again later." });
   const names = Array.isArray(req.body?.names) ? [...new Set(req.body.names.filter((n) => typeof n === "string").map((n) => n.trim().slice(0, 80)).filter(Boolean))].slice(0, 200) : [];
-  if (names.length < 2) return res.json({ groups: [] });
-  res.json({ groups: await suggestMatches(names) });
+  if (names.length < 2) return res.json({ groups: [], typos: [] });
+  res.json(await suggestMatches(names));
 }));
 
 /* Each person's own settings, e.g. which units recipes show in. */

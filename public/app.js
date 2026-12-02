@@ -60,7 +60,7 @@ const HELP = {
   batch: "Scale the recipe up or down. Amounts, cookie count and shopping all follow. On the bake plan, this is the batch you're making.",
   origin: "Where the recipe came from. Links from imports are saved automatically; add or change one any time.",
   notes: "Reminders for next time: what to change, how long it really took. Each note records who wrote it and when.",
-  matches: "When the same thing shows up under different names (“vanilla almond bark” and “white chocolate”, “Crisco” and “shortening”), match them so they become one line with combined amounts. Matches are shared by everyone and apply to every list and the pantry. Undo one with its ✕, here or in Settings.",
+  matches: "Spelling: names that look like typos (“baker soda”) can be fixed in the recipes themselves. Matches: when the same thing shows up under different names (“vanilla almond bark” and “white chocolate”, “Crisco” and “shortening”), match them so they become one line with combined amounts. Matches are shared by everyone and apply to every list and the pantry. Undo one with its ✕, here or in Settings.",
   units: "Show amounts as written in the recipe, in US cups and spoons, or in metric grams (ml for liquids). Converting between cups and grams uses typical weights for each ingredient. This view lasts until you reload; set your default in Settings.",
   unitsDefault: "Which units recipes, printouts and shopping lists start in for you. Each person sets their own. The toggle on a recipe still switches for the moment.",
   cookiePhotos: "Pictures of the finished cookies. The main one (★) shows on the recipe card in the recipe box, at the top of the recipe, and on the printed recipe.",
@@ -136,7 +136,7 @@ function defaultPlan() { const d = new Date(); d.setDate(d.getDate() + (((6 - d.
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const bakeNameFor = date => /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? `${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)} bake` : "Bake day";
 const S = {
-  recipes: [], loaded: false, signedIn: null, loadError: "", plan: defaultPlan(), bakes: [], pantries: [], aliases: {}, aliasNo: [], aiMatches: [], bakeForm: null, confirmBake: null, me: { email: "", name: "" }, people: [], pantry: [],
+  recipes: [], loaded: false, signedIn: null, loadError: "", plan: defaultPlan(), bakes: [], pantries: [], aliases: {}, aliasNo: [], aiMatches: [], stores: {}, bakeForm: null, confirmBake: null, me: { email: "", name: "" }, people: [], pantry: [],
   tab: TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "recipes",
   modal: null, viewScale: {}, confirmDelete: null, bakerFilter: "", shopFilter: "",
   login: { step: "email", email: "", busy: false, msg: "", err: false },
@@ -174,6 +174,7 @@ async function loadState() {
     S.signedIn = true; S.me = d.me || { email: "", name: "" }; S.people = d.people || [];
     S.prefs = d.prefs || {};
     if (!aliasTimer) { S.aliases = d.aliases || {}; S.aliasNo = d.aliasNo || []; }
+    if (!storeTimer) S.stores = d.stores || {};
     if (!S.unitsTouched) S.units = S.prefs.units || "asis";
     S.recipes = (d.recipes || []).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     if (!Object.keys(pantryTimers).length) S.pantries = Array.isArray(d.pantries) ? d.pantries : [];
@@ -563,6 +564,40 @@ function buyHint(key, a) {
   if (d && a.vol >= 12 && /flour|sugar|chip|chocolate|chunk|oat|cocoa|nut|pecan|walnut|almond|raisin|cranberr|coconut|toffee|butterscotch/.test(key)) { const g = a.vol / 48 * d + a.wt; return g >= 225 ? `≈ ${(g / 453.6).toFixed(1)} lb` : `≈ ${Math.round(g)} g`; }
   return "";
 }
+/* ---------- Costco or the grocery store ---------- */
+/* Costco's usual baking packs (sizes and stock vary by warehouse). An item goes on the Costco list when you need at least
+   min of it, so the big pack is worth it; less than that, the grocery store. Anyone can move an item; that's remembered. */
+const COSTCO = [
+  { re: /^(unbleached )?flour$/, pack: "2 × 10 lb or 25 lb bag", min: { g: 3600 } },
+  { re: /^(granulated sugar|sugar|white sugar|cane sugar)$/, pack: "10 lb bag", min: { g: 2270 } },
+  { re: /^(powdered sugar|confectioners sugar|icing sugar)$/, pack: "7 lb bag", min: { g: 1360 } },
+  { re: /^(light )?brown sugar$/, pack: "large bag", min: { g: 1360 } },
+  { re: /^(salted )?butter$/, pack: "4 × 1 lb", min: { g: 900 } },
+  { re: /^eggs?$/, pack: "24 eggs", min: { each: 18 } },
+  { re: /^(semisweet |semi sweet )?chocolate chips?$|^semisweet morsels?$/, pack: "4.5 lb bag", min: { g: 900 } },
+  { re: /^vanilla( extract)?$/, pack: "16 oz bottle", min: { tsp: 24 } },
+  { re: /^pecans?( halves| pieces)?$/, pack: "2 lb bag", min: { g: 450 } },
+  { re: /^walnuts?( halves| pieces)?$/, pack: "3 lb bag", min: { g: 450 } },
+  { re: /^almond flour$/, pack: "3 lb bag", min: { g: 680 } },
+];
+const costcoInfo = e => COSTCO.find(c => c.re.test(looseName(e.item)) || c.re.test(looseName(e.key))) || null;
+/* "costco" or "grocery" for an item to buy, and why. */
+function storeOf(e) {
+  const c = costcoInfo(e), set = S.stores?.[e.key];
+  if (set) return { store: set, pack: set === "costco" && c ? c.pack : "", chosen: true };
+  if (!c || e.amount === "as needed") return { store: "grocery" };
+  const a = e.buyAmt || e.need, d = densityOf(e.key);
+  const g = a.wt + (d ? a.vol / 48 * d : 0), tsp = a.vol + (d ? a.wt / d * 48 : 0);
+  const enough = (c.min.g && g >= c.min.g) || (c.min.each && a.each >= c.min.each) || (c.min.tsp && tsp >= c.min.tsp);
+  return enough ? { store: "costco", pack: c.pack } : { store: "grocery" };
+}
+let storeTimer = null;
+function setStore(key, store) {
+  S.stores = { ...(S.stores || {}), [key]: store };
+  clearTimeout(storeTimer);
+  storeTimer = setTimeout(async () => { try { S.stores = (await api("PUT", "/api/stores", { stores: S.stores })).stores; } catch (e) { writeErr(e); } storeTimer = null; }, 200);
+  render();
+}
 /* ---------- ingredient matches ("vanilla almond bark" is bought as "white chocolate") ---------- */
 /* An ingredient's shopping key after matches: every name matched to "white chocolate" shares that key. */
 const canonKey = k => S.aliases && S.aliases[k] ? keyOf(S.aliases[k]) : k;
@@ -598,6 +633,79 @@ const SYNONYMS = [
 /* Words that don't change what you buy. Words that do (salted, light, dark, kosher, bread…) are kept, so
    "salted butter" never matches "butter", while "unsalted butter" does (plain butter in baking means unsalted). */
 const MATCH_FILLER = new Set(["large", "small", "medium", "jumbo", "extra", "unsalted", "fresh", "softened", "melted", "cold", "chilled", "room", "temperature", "chopped", "sifted", "packed", "all", "purpose", "all-purpose", "pure", "the", "of", "for", "at", "and"]);
+/* ---------- spelling: "baker soda" -> "baking soda" ---------- */
+const EXTRA_VOCAB = ["baking soda", "baking powder", "salt", "kosher salt", "sea salt", "flaky sea salt", "table salt", "butter", "salted butter", "unsalted butter",
+  "brown butter", "cream cheese", "sour cream", "buttermilk", "milk", "whole milk", "evaporated milk", "sweetened condensed milk", "egg", "egg yolk", "egg white",
+  "all purpose flour", "bread flour", "cake flour", "whole wheat flour", "almond flour", "oat flour", "cornstarch", "cornmeal", "granulated sugar", "light brown sugar",
+  "dark brown sugar", "powdered sugar", "turbinado sugar", "coarse sugar", "sanding sugar", "molasses", "honey", "maple syrup", "corn syrup", "golden syrup",
+  "vanilla extract", "almond extract", "peppermint extract", "lemon extract", "orange extract", "vanilla bean", "vanilla bean paste", "cinnamon", "ground cinnamon",
+  "nutmeg", "ground nutmeg", "ginger", "ground ginger", "cloves", "ground cloves", "allspice", "cardamom", "pumpkin pie spice", "espresso powder", "instant coffee",
+  "cocoa powder", "dutch process cocoa", "semisweet chocolate chips", "milk chocolate chips", "dark chocolate chips", "white chocolate chips", "chocolate chunks",
+  "mini chocolate chips", "bittersweet chocolate", "semisweet chocolate", "unsweetened chocolate", "white chocolate", "butterscotch chips", "peanut butter chips",
+  "toffee bits", "m&ms", "peanut butter", "creamy peanut butter", "crunchy peanut butter", "nutella", "pecans", "walnuts", "almonds", "sliced almonds", "hazelnuts",
+  "macadamia nuts", "pistachios", "peanuts", "raisins", "dried cranberries", "dried cherries", "shredded coconut", "rolled oats", "quick oats", "marshmallows",
+  "mini marshmallows", "marshmallow creme", "graham crackers", "graham cracker crumbs", "pretzels", "sprinkles", "nonpareils", "candy canes", "crushed candy canes",
+  "food coloring", "gel food coloring", "meringue powder", "royal icing", "cream of tartar", "shortening", "vegetable oil", "canola oil", "coconut oil", "olive oil",
+  "lemon juice", "lemon zest", "orange zest", "lime zest", "water", "heavy cream", "jam", "raspberry jam", "apricot jam", "almond paste", "cake mix", "white cake mix",
+  "yellow cake mix", "chocolate cake mix", "pudding mix", "instant pudding mix", "vanilla pudding mix", "caramel", "caramels", "kisses", "hershey kisses", "oreos",
+  "andes mints", "rice krispies", "corn flakes", "pumpkin puree", "applesauce", "bananas", "zucchini", "carrots", "yeast", "gelatin", "candied cherries", "candy melts"];
+const DISTINCT_WORDS = new Set(["salted", "unsalted", "light", "dark", "kosher", "sea", "table", "milk", "white", "semisweet", "bittersweet", "unsweetened", "sweetened", "bread", "cake", "almond", "whole", "mini", "creamy", "crunchy", "quick", "rolled", "instant", "dutch", "natural", "golden", "yellow", "chocolate", "vanilla", "peppermint", "lemon", "orange", "lime", "raspberry", "apricot", "ground", "coarse", "sanding", "turbinado", "powdered", "granulated", "brown"]);
+function editDistance(a, b) {
+  const m = a.length, n = b.length; if (Math.abs(m - n) > 3) return 99;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+let vocabCache = null, vocabPretty = null;
+/* The nicely written form of a vocabulary entry ("all-purpose flour", not "all purpose flour"). */
+const prettyVocab = loose => (vocabPretty ||= new Map([...SYNONYMS.flat(), ...EXTRA_VOCAB].map(n => [looseName(n), n]))).get(loose) || loose;
+/* Spelling suggestions for the names on this shopping list: built-in, plus any Claude flagged. */
+function typoSuggestions(groups) {
+  const out = new Map();
+  for (const it of groups.flatMap(g => g.items)) {
+    for (const name of [it.item, ...it.names]) {
+      const id = `typo:${keyOf(name)}`; if (out.has(id) || (S.aliasNo || []).includes(id)) continue;
+      const ai = (S.aiTypos || []).find(t => keyOf(t.name) === keyOf(name));
+      const fix = ai ? ai.correct : (spellFix(name) && prettyVocab(spellFix(name)));
+      if (!fix || keyOf(fix) === keyOf(name)) continue;
+      const recipes = S.recipes.filter(r => (r.ingredients || []).some(g => keyOf(g.item) === keyOf(name)));
+      if (recipes.length) out.set(id, { id, name, fix, recipes, ai: !!ai });
+    }
+  }
+  return [...out.values()];
+}
+/* Correct the name in every recipe that spells it this way. */
+async function fixSpelling(t, fix) {
+  let n = 0;
+  for (const r of t.recipes) {
+    const rec = clone(getR(r.id) || r); let changed = false;
+    for (const g of rec.ingredients || []) if (keyOf(g.item) === keyOf(t.name)) { g.item = fix; changed = true; }
+    if (changed && await saveRecipe(rec)) n++;
+  }
+  toast(`Fixed “${t.name}” → “${fix}” in ${n} recipe${n === 1 ? "" : "s"}`);
+}
+const vocab = () => vocabCache ||= [...new Set([...SYNONYMS.flat(), ...EXTRA_VOCAB].map(n => looseName(n)).filter(Boolean))];
+/* A likely misspelling and its fix, or null. Real variants ("salted butter") are known words, so they're never "corrected". */
+function spellFix(name) {
+  const loose = looseName(name); if (loose.length < 4 || vocab().includes(loose)) return null;
+  if (S.aliases && S.aliases[keyOf(name)]) return null; // already matched to something
+  let best = null, second = 99;
+  for (const v of vocab()) {
+    const d = editDistance(loose, v);
+    if (!best || d < best.d) { if (best) second = best.d; best = { v, d }; } else if (d < second) second = d;
+  }
+  if (!best || best.d === 0 || best.d > Math.max(1, Math.floor(loose.length * 0.3)) || second === best.d) return null;
+  // Don't "fix" a word that changes the product (light -> dark, salted -> unsalted).
+  // ...but a misspelling of the same word ("vanila" for "vanilla") is fine.
+  const a = loose.split(" "), b = best.v.split(" ");
+  if (a.some(w => DISTINCT_WORDS.has(w) && !b.includes(w))) return null;
+  if (b.some(w => DISTINCT_WORDS.has(w) && !a.includes(w) && !a.some(x => editDistance(x, w) <= 2))) return null;
+  return best.v;
+}
 const looseName = n => keyOf(n).replace(/-/g, " ").split(" ").filter(w => w && !MATCH_FILLER.has(w)).join(" ");
 const SYN_INDEX = new Map(SYNONYMS.flatMap((g, i) => g.map(n => [looseName(n), i])));
 const pairId = keys => [...keys].sort().join("|");
@@ -736,7 +844,7 @@ function shopping(bakerFilter) {
     const buyText = amountText(buy, e.key) || (e.asNeeded && !have ? "as needed" : "");
     const counted = (have?.names || []).filter(n => keyOf(n) !== e.key && keyOf(n) !== keyOf(e.item));
     const alt = have && otherUnit(e.key, e.need, have), needAlt = !alt ? "" : S.units === "metric" ? amountText(alt, e.key) : alt.wt ? `about ${alt.wt >= 450 ? fmtWt(alt.wt) : `${frac(Math.max(0.25, Math.round(alt.wt / 28.35 * 4) / 4))} oz`}` : `about ${fmtVol(alt.vol)}`;
-    return { ...e, amount, needAlt, counted, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], recipes: [...(e.recipes || new Map()).values()].map(x => ({ ...x, bakes: [...x.bakes] })).sort((a, b) => a.name.localeCompare(b.name)), names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
+    return { ...e, amount, needAlt, counted, buyAmt: buy, have: !!have, haveText, status, buyText, hint: status === "covered" ? "" : buyHint(e.key, buy), from: [...e.from], recipes: [...(e.recipes || new Map()).values()].map(x => ({ ...x, bakes: [...x.bakes] })).sort((a, b) => a.name.localeCompare(b.name)), names: [...e.names].filter(n => keyOf(n) !== keyOf(e.item)), raws: [...e.raws] };
   });
   return CATS.map(c => ({ cat: c, items: list.filter(e => e.category === c && e.status !== "covered").sort((a, b) => a.item.localeCompare(b.item)) }))
     .filter(g => g.items.length)
@@ -1036,6 +1144,60 @@ function viewTimeline(sc) {
     <div class="legend"><span><i style="background:var(--ink)"></i>Mixing</span><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>Chilling</span><span><i style="background:var(--sugar-soft)"></i>Oven heating</span><span><i style="background:var(--c1)"></i>Baking</span><span><i style="background:var(--line)"></i>Cooling</span></div>
     <div>${agenda}</div></section>`;
 }
+/* What's left to buy, by store: [{ title, items: [{ name, amount, pack }] }]. Ticked (in the cart) and covered items are left out. */
+function buyListByStore() {
+  const groups = shopping(S.shopFilter), cart = S.plan.have || {};
+  const toBuy = groups.filter(g => !g.covered).flatMap(g => g.items).filter(e => !cart[e.key]);
+  // The amount, plus the shelf size to look for when it's sold by weight or in sticks ("18 cups (5 lb)").
+  const line = e => { const base = e.status === "check" ? `check: need ${e.amount}` : e.amount === "as needed" ? "if you're out" : (e.status === "partial" ? e.buyText : e.amount); const h = e.status === "check" || e.amount === "as needed" ? "" : (e.hint || "").replace(/^≈\s*/, ""); return { name: e.item, amount: h ? `${base} (${h})` : base, pack: storeOf(e).pack || "", cat: e.category }; };
+  const sortCat = (a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || a.name.localeCompare(b.name);
+  const costco = toBuy.filter(e => e.status !== "check" && storeOf(e).store === "costco").map(line).sort(sortCat);
+  const grocery = toBuy.filter(e => e.status !== "check" && storeOf(e).store === "grocery").map(line).sort(sortCat);
+  const checks = toBuy.filter(e => e.status === "check").map(line).sort(sortCat);
+  return [costco.length && { title: "Costco", items: costco }, grocery.length && { title: costco.length ? "Grocery store" : "To buy", items: grocery }, checks.length && { title: "Check the pantry first", items: checks }].filter(Boolean);
+}
+/* A short printable checklist: item and how much, by store. Nothing else. */
+function printShoppingList() {
+  const secs = buyListByStore(); if (!secs.length) { toast("Nothing left to buy."); return; }
+  const P = S.plan, ids = shopBakeIds(), names = ids.map(id => allBakes().find(b => b.id === id)?.name).filter(Boolean);
+  $("#print-root").innerHTML = `<article class="shop-print"><h1>Shopping list</h1><p class="sub">${esc(names.join(" + ") || P.name || "")}${S.shopFilter ? ` · for ${esc(personName(S.shopFilter))}` : ""} · ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }))}</p>
+    ${secs.map(sec => `<h2>${esc(sec.title)} <span>(${sec.items.length})</span></h2><ul>${sec.items.map(i => `<li><span class="box">☐</span><span class="nm">${esc(i.name)}</span><span class="amt">${esc(i.amount)}${i.pack ? ` <small>· ${esc(i.pack)}</small>` : ""}</span></li>`).join("")}</ul>`).join("")}</article>`;
+  runPrint("printing-recipe", `${names[0] || "Shopping"} shopping list`);
+}
+/* One line of the shopping list. */
+function shopRow(e, have, allItems) {
+      const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
+      const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
+      const usesPantry = shopPantries().length > 0;
+      const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
+        : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · nothing to buy`
+        : `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <span class="check-units">those units can't be compared, so check by eye</span>`;
+      // The right-hand side always says what to do: buy (how much), have it, or check.
+      const action = e.status === "covered" ? { cls: "have-it", txt: "✓ Have it" }
+        : e.status === "check" ? { cls: "check", txt: `Check: need ${e.amount}` }
+        : e.amount === "as needed" ? { cls: "buy", txt: "Buy if you're out" }
+        : { cls: "buy", txt: `Buy ${e.status === "partial" ? e.buyText : e.amount}` };
+      const amt = action.txt;
+      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div>${usedIn(e)}${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt ${action.cls}">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}${storeBits(e)}</div></label>`;
+    }
+/* Under the amount: the Costco pack, and a one-tap move between stores (only for things still to buy). */
+function storeBits(e) {
+  if (e.status === "covered" || e.status === "check") return "";
+  const st = storeOf(e), other = st.store === "costco" ? "grocery" : "costco";
+  return `${st.pack ? `<span class="hint">Costco: ${esc(st.pack)}</span>` : ""}<button type="button" class="linkish store-move no-print" data-act="store" data-key="${esc(e.key)}" data-to="${other}">${other === "costco" ? "→ Costco" : "→ Grocery"}</button>`;
+}
+/* The list split by store (Costco, then the grocery store) and, inside each, by aisle. Covered items come last. */
+function shopSections(groups) {
+  const toBuy = groups.filter(g => !g.covered).flatMap(g => g.items), covered = groups.filter(g => g.covered);
+  const by = st => CATS.map(c => ({ cat: c, items: toBuy.filter(e => e.category === c && e.status !== "check" && storeOf(e).store === st) })).filter(g => g.items.length);
+  const costco = by("costco"), grocery = by("grocery"), checks = toBuy.filter(e => e.status === "check");
+  const out = [];
+  if (costco.length) out.push({ title: "Costco", note: "Bulk sizes; packs vary by warehouse", cats: costco }, { title: "Grocery store", cats: grocery });
+  else out.push({ cats: grocery });
+  if (checks.length) out.push({ title: "Check before you go", cats: [{ cat: "Can't compare with the pantry", items: checks }] });
+  if (covered.length) out.push({ cats: covered });
+  return out;
+}
 function viewShopping() {
   const sel = shopSelections(), f = S.shopFilter, P = S.plan;
   const fam = family(), ids = shopBakeIds(), all = allBakes(), scope = P.shopScope || "this";
@@ -1049,30 +1211,17 @@ function viewShopping() {
   const bakers = [...new Set(sel.map(x => x.baker).filter(Boolean))];
   const shown = f ? sel.filter(x => x.baker === f) : sel;
   const filter = bakers.length > 1 ? `<label class="who">For ${help("forBaker", "For one baker")} ${personSelect("shop-filter", f, `data-change="shop-filter"`, "Show one baker's shopping", "Everyone")}</label>` : "";
-  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p></div>${filter}${sel.length ? `<button class="btn" data-act="print-page">Print / PDF</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
+  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p></div>${filter}${sel.length ? `<button class="btn" data-act="print-shop">Print / PDF</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
   let list;
   if (!sel.length) list = `<div class="empty"><h2>No recipes picked yet</h2><p class="muted">Add cookies to the bake plan and their ingredients are combined here, scaled to your batch sizes, minus what's already in your pantry.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>`;
   else {
     const groups = shopping(f), have = S.plan.have || {}, allItems = groups.flatMap(g => g.items);
+    S.lastTypos = typoSuggestions(groups);
     S.lastSugg = [...new Map([...builtinMatchSuggestions(groups), ...aiMatchSuggestions(groups)].map(x => [x.id, x])).values()];
     const toBuy = groups.filter(g => !g.covered), total = toBuy.reduce((a, g) => a + g.items.length, 0), got = toBuy.reduce((a, g) => a + g.items.filter(e => have[e.key]).length, 0);
     const covered = groups.filter(g => g.covered).reduce((a, g) => a + g.items.length, 0), checks = toBuy.reduce((a, g) => a + g.items.filter(e => e.status === "check").length, 0);
     list = `<section class="panel"><div class="panel-head"><h2>${total - checks} item${total - checks === 1 ? "" : "s"} to buy</h2><span class="muted">${[checks ? `${checks} to check` : "", covered ? `${covered} already in the pantry` : "", got ? `${got} in the cart` : ""].filter(Boolean).join(" · ")}</span></div>
-    <p class="muted shop-legend">Tick items as they go in the cart. ${shopPantries().length ? "Amounts already take the pantry into account." : "No pantry is set for this list, so these are the full amounts."}</p>${groups.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => {
-      const id = "h-" + e.key.replace(/[^a-z0-9]/g, "-");
-      const needTxt = `Recipes need <b>${esc(e.amount)}</b>${e.needAlt ? ` (${esc(e.needAlt)})` : ""}`;
-      const usesPantry = shopPantries().length > 0;
-      const pantryTxt = !e.have ? (usesPantry && e.amount !== "as needed" ? `${needTxt} · not in the pantry` : "") : e.status === "partial" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <b class="buy-more">buy ${esc(e.buyText)} more</b>`
-        : e.status === "covered" ? `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · nothing to buy`
-        : `${needTxt} · pantry has <b>${esc(e.haveText)}</b>${e.counted?.length ? ` (${esc(e.counted.join(", "))})` : ""} · <span class="check-units">those units can't be compared, so check by eye</span>`;
-      // The right-hand side always says what to do: buy (how much), have it, or check.
-      const action = e.status === "covered" ? { cls: "have-it", txt: "✓ Have it" }
-        : e.status === "check" ? { cls: "check", txt: `Check: need ${e.amount}` }
-        : e.amount === "as needed" ? { cls: "buy", txt: "Buy if you're out" }
-        : { cls: "buy", txt: `Buy ${e.status === "partial" ? e.buyText : e.amount}` };
-      const amt = action.txt;
-      return `<label class="shop-row ${have[e.key] || e.status === "covered" ? "have" : ""}" for="${esc(id)}"><input type="checkbox" id="${esc(id)}" data-change="have" data-key="${esc(e.key)}" ${have[e.key] || e.status === "covered" ? "checked" : ""} ${e.status === "covered" ? "disabled" : ""}><div style="min-width:0"><div class="it">${esc(e.item)}</div>${usedIn(e)}${pantryTxt ? `<div class="pantry-line">${pantryTxt}</div>` : ""}${matchBits(e, allItems)}</div><div class="amt ${action.cls}">${esc(amt)}${e.hint ? `<span class="hint">${esc(e.hint)}</span>` : ""}</div></label>`;
-    }).join("")}</div>`).join("")}</section>`;
+    <p class="muted shop-legend">Tick items as they go in the cart. ${shopPantries().length ? "Amounts already take the pantry into account." : "No pantry is set for this list, so these are the full amounts."}</p>${shopSections(groups).map(sec => `${sec.title ? `<div class="store-head"><h3 class="store">${esc(sec.title)}</h3>${sec.note ? `<span class="muted">${esc(sec.note)}</span>` : ""}</div>` : ""}${sec.cats.map(g => `<div class="shop-cat"><h3>${esc(g.cat)}</h3>${g.items.map(e => shopRow(e, have, allItems)).join("")}</div>`).join("")}`).join("")}</section>`;
   }
   return head + scopeBar + (sel.length ? viewMatchPanel() : "") + `<div class="two" style="align-items:start">${list}${viewPantry()}</div>`;
 }
@@ -1094,11 +1243,13 @@ function matchBits(e, allItems) {
   return incl + `<div class="row-links"><button type="button" class="linkish match-start no-print" data-act="match-start" data-key="${esc(e.key)}">Match…</button></div>`;
 }
 function viewMatchPanel() {
-  const sugg = S.lastSugg || [];
+  const sugg = S.lastSugg || [], typos = S.lastTypos || [];
+  const typoRows = typos.map((t, i) => `<div class="match-sugg"><div style="min-width:0"><div><b>${esc(t.name)}</b> → <b>${esc(t.fix)}</b>?</div><div class="sub muted">Looks like a typo · in ${t.recipes.map(r => esc(r.name)).join(", ")}${t.ai ? " · flagged by Claude" : ""}</div></div>
+      <div class="match-acts"><label class="who">Correct to <input id="ty-${i}" class="inp" value="${esc(t.fix)}" maxlength="80"></label><button class="btn sm primary" data-act="typo-fix" data-i="${i}">Fix in ${t.recipes.length} recipe${t.recipes.length === 1 ? "" : "s"}</button><button class="btn sm ghost" data-act="typo-no" data-i="${i}">It's right</button></div></div>`).join("");
   const ask = S.aiMatchBusy ? `<span class="status"><span class="spin"></span>Claude is looking for matches…</span>` : `<button class="btn sm" data-act="ai-match">Ask Claude to find matches</button>`;
-  if (!sugg.length) return `<section class="panel matches no-print"><div class="match-empty"><span class="muted">Same thing on the list under different names, like “almond bark” and “white chocolate”? ${help("matches", "Ingredient matches")}</span>${ask}</div></section>`;
-  return `<section class="panel matches no-print"><div class="panel-head"><h2>Possible matches ${help("matches", "Ingredient matches")}</h2>${ask}</div>
-    ${sugg.map((m, i) => `<div class="match-sugg"><div style="min-width:0"><div>${m.items.map(it => `<b>${esc(it.item)}</b>`).join(" + ")}</div><div class="sub muted">${esc(m.why)}${m.ai ? " · suggested by Claude" : ""}</div></div>
+  if (!sugg.length && !typos.length) return `<section class="panel matches no-print"><div class="match-empty"><span class="muted">Same thing on the list under different names, like “almond bark” and “white chocolate”? ${help("matches", "Ingredient matches")}</span>${ask}</div></section>`;
+  return `<section class="panel matches no-print"><div class="panel-head"><h2>${typos.length && !sugg.length ? "Spelling" : typos.length ? "Spelling and matches" : "Possible matches"} ${help("matches", "Ingredient matches")}</h2>${ask}</div>
+    ${typoRows}${sugg.map((m, i) => `<div class="match-sugg"><div style="min-width:0"><div>${m.items.map(it => `<b>${esc(it.item)}</b>`).join(" + ")}</div><div class="sub muted">${esc(m.why)}${m.ai ? " · suggested by Claude" : ""}</div></div>
       <div class="match-acts"><label class="who">Shop for <input id="ms-${i}" class="inp" value="${esc(m.shopFor)}" maxlength="80"></label><button class="btn sm primary" data-act="match-yes" data-i="${i}">Match</button><button class="btn sm ghost" data-act="match-no" data-i="${i}">Not the same</button></div></div>`).join("")}</section>`;
 }
 function viewPantry() {
@@ -1603,7 +1754,7 @@ document.addEventListener("click", async e => {
   else if (a === "del-no") { S.confirmDelete = null; renderModal(); }
   else if (a === "del-yes") { const r = getR(id); closeModal(); await deleteRecipe(id); toast(`Deleted ${r ? r.name : "recipe"}`); }
   else if (a === "copy-list") {
-    const txt = shopping(S.shopFilter).filter(g => !g.covered).map(g => `${g.cat}\n` + g.items.filter(x => !(S.plan.have || {})[x.key]).map(x => `- ${x.item}: ${x.status === "partial" ? x.buyText : x.amount}${x.hint ? ` (${x.hint})` : ""}`).join("\n")).join("\n\n");
+    const txt = buyListByStore().map(sec => `${sec.title}\n` + sec.items.map(i => `- ${i.name}: ${i.amount}${i.pack ? ` (${i.pack})` : ""}`).join("\n")).join("\n\n");
     try { await navigator.clipboard.writeText(txt); toast("Shopping list copied"); } catch { toast("Couldn't copy. Select the list and copy it by hand."); }
   }
   else if (a === "clear-have") { S.plan.have = {}; savePlan(); }
@@ -1614,6 +1765,7 @@ document.addEventListener("click", async e => {
   else if (a === "print-bakers") printBakerSheets();
   else if (a === "print-baker") printBakerSheets(el.dataset.email);
   else if (a === "who-show") { const em = el.dataset.email; if (S.bakerFilter === em) { S.bakerFilter = ""; S.hideOthers = false; } else { S.bakerFilter = em; S.hideOthers = true; } render(); }
+  else if (a === "print-shop") printShoppingList();
   else if (a === "print-recipe") { const r = getR(id); if (r) printRecipe(r); }
   else if (a === "print-page") runPrint("printing-page", S.tab === "shopping" ? `${S.plan.name || "Shopping"} shopping list` : S.plan.name || "Bake plan");
   else if (a === "sugg-move") moveCookie(id, el.dataset.to, el.dataset.mix === "1");
@@ -1627,13 +1779,16 @@ document.addEventListener("click", async e => {
     if (!me || !other) { toast("Pick what it's the same as."); return; }
     S.matching = null; matchItems([me, other], other.item);
   }
+  else if (a === "typo-fix") { const t = S.lastTypos?.[Number(el.dataset.i)], fix = ($(`#ty-${el.dataset.i}`)?.value || "").trim(); if (t && fix) { el.disabled = true; await fixSpelling(t, fix); render(); } }
+  else if (a === "typo-no") { const t = S.lastTypos?.[Number(el.dataset.i)]; if (t) { S.aliasNo = [...(S.aliasNo || []), t.id]; saveAliases(); } }
+  else if (a === "store") { setStore(el.dataset.key, el.dataset.to); toast(el.dataset.to === "costco" ? "Moved to the Costco list" : "Moved to the grocery list"); }
   else if (a === "match-yes") { const m = S.lastSugg?.[Number(el.dataset.i)]; if (m) matchItems(m.items, $(`#ms-${el.dataset.i}`)?.value || m.shopFor); }
   else if (a === "match-no") { const m = S.lastSugg?.[Number(el.dataset.i)]; if (m) { S.aliasNo = [...(S.aliasNo || []), m.id]; saveAliases(); } }
   else if (a === "unmatch") { unmatchName(el.dataset.raw); toast("Unmatched"); }
   else if (a === "ai-match") {
     const items = shopping(S.shopFilter).flatMap(g => g.items), names = [...new Set(items.flatMap(it => [it.item, ...it.names]))];
     S.aiMatchBusy = true; render();
-    try { const d = await api("POST", "/api/aliases/suggest", { names }); S.aiMatches = d.groups || []; S.aiMatchBusy = false; render(); if (!aiMatchSuggestions(shopping(S.shopFilter)).length) toast("Claude didn't find any more matches"); }
+    try { const d = await api("POST", "/api/aliases/suggest", { names }); S.aiMatches = d.groups || []; S.aiTypos = d.typos || []; S.aiMatchBusy = false; render(); if (!aiMatchSuggestions(shopping(S.shopFilter)).length && !(S.aiTypos || []).length) toast("Claude didn't find any more matches or typos"); }
     catch (err) { S.aiMatchBusy = false; writeErr(err); render(); }
   }
   else if (a === "dupe-add") { S.modal.dupeOk = true; S.modal.dupeAsk = null; saveDraft($('[data-act="ed-save"]')); }

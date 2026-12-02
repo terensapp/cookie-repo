@@ -84,6 +84,10 @@ const Matches = z.object({
     items: z.array(z.string()).describe("two or more names from the list, copied exactly"),
     why: z.string().describe("a few words, e.g. 'Crisco is a brand of shortening'"),
   })),
+  typos: z.array(z.object({
+    name: z.string().describe("a name from the list, copied exactly, that is misspelled"),
+    correct: z.string().describe("the correctly spelled ingredient name"),
+  })).describe("clear misspellings only, like 'baker soda' -> 'baking soda'; not brand names or other wordings"),
 });
 
 /** Which names on a shopping list are the same thing to buy (brand names, regional names, other wordings). */
@@ -94,13 +98,17 @@ export async function suggestMatches(names) {
     content: [{ type: "text", text: `These ingredient names come from a household's combined cookie-baking shopping list. Group the names a shopper would buy as the same product: brand names, regional names and other wordings of one thing, such as "Crisco" and "vegetable shortening", or "vanilla almond bark" and "white chocolate" for melting and coating.
 Keep apart anything that is a different purchase, even if similar: salted vs unsalted butter, light vs dark brown sugar, semisweet vs milk vs white chocolate, bread flour vs all-purpose flour, kosher vs table salt, baking soda vs baking powder.
 Only return groups of two or more names, copying each name exactly as written below. Return no groups if nothing matches.
+Separately, list any names that are clearly misspelled (for example "baker soda" for "baking soda", "vanila extract"), with the correct spelling. Leave out anything that is just a different wording or a brand.
 
 <names>
 ${names.map((n) => `- ${n}`).join("\n")}
 </names>` }],
   });
   const known = new Set(names);
-  return (out?.groups || []).map((g) => ({ ...g, items: [...new Set(g.items.filter((n) => known.has(n)))] })).filter((g) => g.items.length >= 2 && g.shopFor.trim());
+  return {
+    groups: (out?.groups || []).map((g) => ({ ...g, items: [...new Set(g.items.filter((n) => known.has(n)))] })).filter((g) => g.items.length >= 2 && g.shopFor.trim()),
+    typos: (out?.typos || []).filter((t) => known.has(t.name) && t.correct.trim() && t.correct.trim().toLowerCase() !== t.name.toLowerCase()),
+  };
 }
 
 /**

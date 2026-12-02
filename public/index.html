@@ -241,6 +241,17 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
 .help:hover,.help:focus-visible,.help[aria-describedby]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 #help-tip{position:fixed;z-index:60;background:var(--ink);color:var(--bg);font:500 .84rem/1.45 system-ui,-apple-system,sans-serif;padding:8px 11px;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);pointer-events:none;text-transform:none;letter-spacing:0}
 #print-root{display:none}
+.shop-print{font:11pt/1.35 -apple-system,system-ui,sans-serif;color:#000;max-width:7.5in}
+.shop-print h1{font:700 18pt/1.2 Georgia,serif;margin:0}
+.shop-print .sub{margin:2pt 0 6pt;color:#444}
+.shop-print h2{font:700 10pt/1.2 -apple-system,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.08em;margin:12pt 0 4pt;border-bottom:1.5pt solid #000;padding-bottom:2pt;break-after:avoid}
+.shop-print h2 span{font-weight:400;color:#555}
+.shop-print ul{list-style:none;margin:0;padding:0;columns:2;column-gap:22pt}
+.shop-print li{display:flex;gap:6pt;align-items:baseline;padding:2.5pt 0;border-bottom:.5pt solid #ddd;break-inside:avoid}
+.shop-print .box{font-size:12pt;line-height:1}
+.shop-print .nm{flex:1;min-width:0}
+.shop-print .amt{font-weight:700;text-align:right;white-space:nowrap}
+.shop-print small{font-weight:400;color:#555}
 .who-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .who-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .bsheet{font:10.5pt/1.4 -apple-system,system-ui,sans-serif;color:#000;break-after:page;page-break-after:always;max-width:7.5in}
@@ -342,6 +353,10 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
 .used-in li{margin:1px 0}
 .print-only{display:none}
 @media print{.print-only{display:block}.row-links,.used-in{display:none !important}}
+.store-head{display:flex;align-items:baseline;gap:10px;margin:14px 0 2px;border-bottom:2px solid var(--ink);padding-bottom:2px}
+.store-head h3.store{font-size:1.05rem;margin:0}
+.store-head .muted{font-size:.8rem}
+.store-move{display:block;margin-left:auto;font-size:.74rem;margin-top:2px}
 .photo-btns{display:flex;gap:8px;flex-wrap:wrap}
 .photo-btns label.btn{cursor:pointer}
 .status{display:flex;gap:10px;align-items:center;font-size:.9rem;padding:10px 12px;border-radius:8px;background:var(--surface-2)}

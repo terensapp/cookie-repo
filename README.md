@@ -9,6 +9,8 @@ A cookie recipe box, bake-day planner and shopping list for a household.
 - **Shop**: one combined list for everything on the plan, minus what's already in the pantry, with butter in sticks and flour and sugar in pounds.
 - **Print or save as PDF**: a clean one-page recipe at your batch size, plus the bake-day plan and shopping list.
 - **Ingredient matches**: the same thing under different names ("vanilla almond bark" and "white chocolate", "Crisco" and "shortening") becomes one shopping line. Suggestions come from a built-in synonym list and, on request, from Claude; nothing merges until someone accepts.
+- **Spelling fixes**: likely typos in ingredient names ("baker soda") are caught from a built-in vocabulary or by Claude, and fixed in the recipes themselves.
+- **Costco or grocery**: the shopping list splits bulk staples worth buying at Costco (with typical pack sizes) from everything else; any item can be moved, and the choice is remembered. Printing gives a short checklist by store.
 - **Duplicate warnings**: recipes with nearly the same name or mostly the same ingredients are flagged, on import (with a check before saving) and in the recipe box, with the ingredient differences.
 - **Notes** on each recipe for next time, plus photos of the finished cookies (shown on the recipe card and printout) and the original recipe photos at full size. When a photographed recipe page includes a picture of the cookies, Claude finds it and it is cropped out as the cookie photo and a link to the recipe online. If a photographed page shows a web address, Claude saves it as the link.
 - **Sign-in by emailed code**, limited to the people on the Settings list.
