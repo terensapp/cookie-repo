@@ -274,7 +274,7 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
 .bs-ing .q{font-weight:700;display:inline-block;min-width:5.2em}
 .bsheet .foot{margin-top:12pt;font-size:8pt;color:#666}
 .pr{font:11pt/1.45 Georgia,"Times New Roman",serif;color:#000;max-width:7.5in}
-.shop-print + .pr,.pr + .pr{break-before:page;page-break-before:always}
+.pr + .pr{break-before:page;page-break-before:always}
 .pr h1{font-size:21pt;line-height:1.15;margin:0 0 4pt}
 .pr .meta{font:9.5pt/1.4 -apple-system,system-ui,sans-serif;color:#333;margin:0 0 3pt}
 .pr .src{font:9pt/1.4 -apple-system,system-ui,sans-serif;color:#333;margin:0 0 10pt;overflow-wrap:anywhere}
@@ -296,6 +296,7 @@ main{padding-block:24px 64px;display:flex;flex-direction:column;gap:20px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body.printing-recipe > *:not(#print-root){display:none !important}
   body.printing-recipe #print-root{display:block}
+  body.printing-plus #print-root{display:block;break-before:page;page-break-before:always}
   body.printing-recipe,body.printing-recipe html{padding:0 !important;margin:0 !important}
   body.printing-page header.top,body.printing-page #modal,body.printing-page #toast,body.printing-page .btn,body.printing-page .toggle,body.printing-page .no-print,body.printing-page .bake-tabs,body.printing-page .banner,body.printing-page .x,body.printing-page .move-sel,body.printing-page .match-start,.help,#help-tip{display:none !important}
   /* Big boxes must be allowed to run across pages (otherwise one taller than what's left of page 1 jumps to page 2,
