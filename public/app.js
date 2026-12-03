@@ -825,7 +825,10 @@ function shopping(bakerFilter) {
       if (!e) { e = { key: k, item: S.aliases[raw] || ing.item, category: CATS.includes(ing.category) ? ing.category : "Other", need: { vol: 0, wt: 0, each: 0, pinch: 0 }, asNeeded: false, from: new Set(), names: new Set(), raws: new Set() }; map.set(k, e); }
       e.names.add(ing.item.trim()); e.raws.add(raw);
       if (!e.recipes) e.recipes = new Map();
-      const ref = e.recipes.get(r.id) || { id: r.id, name: r.name, bakes: new Set() }; if (multi) ref.bakes.add(bake); e.recipes.set(r.id, ref);
+      const ref = e.recipes.get(r.id) || { id: r.id, name: r.name, bakes: new Set(), amts: [] }; if (multi) ref.bakes.add(bake); e.recipes.set(r.id, ref);
+      // How much this recipe needs, as written (scaled), for "Show recipes".
+      const q = ing.qty == null || ing.qty === "" ? null : num(ing.qty) * scale;
+      ref.amts.push({ txt: q == null ? (ing.unit ? ing.unit : "as needed") : ingAmount(q, ing.unit, ing.item), item: ing.item.trim(), bake: multi ? bake : "" });
       e.from.add(multi ? `${r.name} (${bake})` : r.name);
       if (ing.qty == null || ing.qty === "") { e.asNeeded = true; continue; }
       addAmount(e.need, num(ing.qty) * scale, ing.unit);
@@ -1245,7 +1248,9 @@ function usedIn(e) {
   const n = e.recipes.length; if (!n) return "";
   const open = S.shopOpen?.has(e.key);
   const toggle = `<button type="button" class="linkish recipes-toggle" data-act="shop-recipes" data-key="${esc(e.key)}" aria-expanded="${open}">${open ? "Hide recipes" : `Show recipe${n > 1 ? `s (${n})` : ""}`}</button>`;
-  const list = open ? `<ul class="used-in">${e.recipes.map(x => `<li><a href="#" data-act="open" data-id="${esc(x.id)}">${esc(x.name)}</a>${x.bakes.length ? ` <span class="muted">· ${esc(x.bakes.join(", "))}</span>` : ""}</li>`).join("")}</ul>` : "";
+  // Each recipe's own amount (and its own name for the ingredient, if that differs), so there's no need to open it.
+  const amt = x => (x.amts || []).map(a => `<b>${esc(a.txt)}</b>${keyOf(a.item) !== keyOf(e.item) ? ` ${esc(a.item)}` : ""}${a.bake ? ` <span class="muted">(${esc(a.bake)})</span>` : ""}`).join(" + ");
+  const list = open ? `<ul class="used-in">${e.recipes.map(x => `<li>${amt(x) ? `${amt(x)} · ` : ""}<a href="#" data-act="open" data-id="${esc(x.id)}">${esc(x.name)}</a></li>`).join("")}</ul>` : "";
   return `<div class="row-links">${toggle}</div>${list}<div class="print-only from">${esc(e.recipes.map(x => x.name).join(" · "))}</div>`;
 }
 function matchBits(e, allItems) {
