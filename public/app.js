@@ -94,6 +94,7 @@ const HELP = {
   listFor: "Which bakes this shopping list covers: just this one, everything for one pantry, the whole event, or bakes you pick. Amounts are added together.",
   forBaker: "Show only the ingredients for one baker's cookies.",
   copyList: "Copies what's left to buy as plain text, to paste into a message or notes app.",
+  printShopRecipes: "Prints the shopping checklist, then each recipe on this list on its own page, scaled to the batch size.",
   uncheck: "Clears every checkmark on this list, to start shopping fresh.",
   pantryFor: "Which kitchen's pantry this bake uses. What's in it is subtracted from the shopping list. Choose “None” to subtract nothing.",
   pantryName: "Rename this pantry, for example “Sapp's pantry”.",
@@ -1157,12 +1158,25 @@ function buyListByStore() {
   return [costco.length && { title: "Costco", items: costco }, grocery.length && { title: costco.length ? "Grocery store" : "To buy", items: grocery }, checks.length && { title: "Check the pantry first", items: checks }].filter(Boolean);
 }
 /* A short printable checklist: item and how much, by store. Nothing else. */
-function printShoppingList() {
-  const secs = buyListByStore(); if (!secs.length) { toast("Nothing left to buy."); return; }
+function printShoppingList(withRecipes) {
+  const secs = buyListByStore(); if (!secs.length && !withRecipes) { toast("Nothing left to buy."); return; }
   const P = S.plan, ids = shopBakeIds(), names = ids.map(id => allBakes().find(b => b.id === id)?.name).filter(Boolean);
   $("#print-root").innerHTML = `<article class="shop-print"><h1>Shopping list</h1><p class="sub">${esc(names.join(" + ") || P.name || "")}${S.shopFilter ? ` · for ${esc(personName(S.shopFilter))}` : ""} · ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }))}</p>
-    ${secs.map(sec => `<h2>${esc(sec.title)} <span>(${sec.items.length})</span></h2><ul>${sec.items.map(i => `<li><span class="box">☐</span><span class="nm">${esc(i.name)}</span><span class="amt">${esc(i.amount)}${i.pack ? ` <small>· ${esc(i.pack)}</small>` : ""}</span></li>`).join("")}</ul>`).join("")}</article>`;
-  runPrint("printing-recipe", `${names[0] || "Shopping"} shopping list`);
+    ${secs.length ? secs.map(sec => `<h2>${esc(sec.title)} <span>(${sec.items.length})</span></h2><ul>${sec.items.map(i => `<li><span class="box">☐</span><span class="nm">${esc(i.name)}</span><span class="amt">${esc(i.amount)}${i.pack ? ` <small>· ${esc(i.pack)}</small>` : ""}</span></li>`).join("")}</ul>`).join("") : `<p>Nothing left to buy.</p>`}</article>`
+    + (withRecipes ? shopRecipeCards() : "");
+  runPrint("printing-recipe", `${names[0] || "Shopping"} shopping list${withRecipes ? " and recipes" : ""}`);
+}
+/* The recipes behind the list (same baker filter), one card each. A cookie on more than one bake prints once,
+   at the total batch size, saying which bakes it's for. */
+function shopRecipeCards() {
+  const sel = S.shopFilter ? shopSelections().filter(x => x.baker === S.shopFilter) : shopSelections();
+  const by = new Map();
+  for (const x of sel) { const g = by.get(x.r.id) || { r: x.r, parts: [] }; g.parts.push(x); by.set(x.r.id, g); }
+  return [...by.values()].sort((a, b) => a.r.name.localeCompare(b.r.name)).map(({ r, parts }) => {
+    const total = parts.reduce((t, x) => t + x.scale, 0);
+    const note = parts.length > 1 ? `For ${parts.map(x => `${x.bake} (${scaleLabel(x.scale)})`).join(" + ")}` : "";
+    return recipeCardHtml(r, total, note);
+  }).join("");
 }
 /* One line of the shopping list. */
 function shopRow(e, have, allItems) {
@@ -1211,7 +1225,7 @@ function viewShopping() {
   const bakers = [...new Set(sel.map(x => x.baker).filter(Boolean))];
   const shown = f ? sel.filter(x => x.baker === f) : sel;
   const filter = bakers.length > 1 ? `<label class="who">For ${help("forBaker", "For one baker")} ${personSelect("shop-filter", f, `data-change="shop-filter"`, "Show one baker's shopping", "Everyone")}</label>` : "";
-  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p></div>${filter}${sel.length ? `<button class="btn" data-act="print-shop">Print / PDF</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
+  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p></div>${filter}${sel.length ? `<button class="btn" data-act="print-shop">Print / PDF</button><button class="btn" data-act="print-shop-recipes" title="${esc(HELP.printShopRecipes)}">Print list + recipes</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
   let list;
   if (!sel.length) list = `<div class="empty"><h2>No recipes picked yet</h2><p class="muted">Add cookies to the bake plan and their ingredients are combined here, scaled to your batch sizes, minus what's already in your pantry.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>`;
   else {
@@ -1627,14 +1641,19 @@ async function uploadPhotos(recipeId, files, kind = "original") {
 
 /* ---------- printing (the browser's print dialog also saves as PDF) ---------- */
 function printRecipe(r) {
-  const s = scaleOf(r.id), src = safeUrl(r.link) || safeUrl(r.source), from = safeUrl(r.source) || /^photo$/i.test(r.source || "") ? "" : (r.source || "");
+  $("#print-root").innerHTML = recipeCardHtml(r, scaleOf(r.id));
+  runPrint("printing-recipe", r.name);
+}
+/* One recipe as a printed card. `batchNote` says which bakes it's for when a combined list prints it. */
+function recipeCardHtml(r, s, batchNote) {
+  const src = safeUrl(r.link) || safeUrl(r.source), from = safeUrl(r.source) || /^photo$/i.test(r.source || "") ? "" : (r.source || "");
   const times = [["Prep", r.prepMinutes], ["Chill", r.chillMinutes], ["Bake", r.bakeMinutes], ["Cool", r.coolMinutes]].filter(x => num(x[1])).map(([k, v]) => `${k} ${fmtDur(num(v))}`);
-  const meta = [r.yieldCount ? `Makes ${Math.round(num(r.yieldCount) * s)} cookies${s !== 1 ? ` (${scaleLabel(s)} batch)` : ""}` : (s !== 1 ? `${scaleLabel(s)} batch` : ""), r.ovenTempF ? `${r.ovenTempF}°F` : "", ...times, r.cookiesPerSheet ? `${r.cookiesPerSheet} per sheet` : ""].filter(Boolean).join(" · ");
+  const meta = [r.yieldCount ? `Makes ${Math.round(num(r.yieldCount) * s)} cookies${s !== 1 ? ` (${scaleLabel(s)} batch)` : ""}` : (s !== 1 ? `${scaleLabel(s)} batch` : ""), batchNote || "", r.ovenTempF ? `${r.ovenTempF}°F` : "", ...times, r.cookiesPerSheet ? `${r.cookiesPerSheet} per sheet` : ""].filter(Boolean).join(" · ");
   const ings = (r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * s; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span><span>${esc(g.item)}${g.prep ? `, ${esc(g.prep)}` : ""}</span></li>`; }).join("");
   const ahead = [num(r.doughKeepsDays) ? `Dough keeps ${r.doughKeepsDays} day${num(r.doughKeepsDays) > 1 ? "s" : ""} in the fridge.` : "", r.freezable ? "Freezes well." : "", r.makeAheadTip || ""].filter(Boolean).join(" ");
   const notes = (r.notes || []).slice().reverse().map(n => `<div class="note">${esc(n.text)}<small>${esc(noteStamp(n))}</small></div>`).join("");
   const pic = mainCookiePhoto(r);
-  $("#print-root").innerHTML = `<article class="pr"><header class="pr-head${pic ? " with-pic" : ""}"><div><h1>${esc(r.name)}</h1>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
+  return `<article class="pr"><header class="pr-head${pic ? " with-pic" : ""}"><div><h1>${esc(r.name)}</h1>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
     ${src || from ? `<p class="src">${src ? `Original recipe: ${esc(src)}` : ""}${src && from ? " · " : ""}${from ? `From ${esc(from)}` : ""}</p>` : ""}</div>
     ${pic ? `<img class="pr-pic" alt="" src="${esc(imgSrc(pic))}">` : ""}</header>
     <div class="cols"><section><h2>Ingredients</h2><ul class="ing">${ings}</ul></section>
@@ -1642,7 +1661,6 @@ function printRecipe(r) {
       ${ahead ? `<h2>Make ahead</h2><p>${esc(ahead)}</p>` : ""}${r.decorating ? `<h2>Decorating</h2><p>${esc(r.decorating)}</p>` : ""}</section></div>
     ${notes ? `<h2>Notes</h2>${notes}` : ""}
     <p class="foot">Cookie Repo · printed ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}${r.owner ? ` · ${esc(personName(r.owner))}'s recipe` : ""}</p></article>`;
-  runPrint("printing-recipe", r.name);
 }
 /* One printed page per baker: their cookies, what to do beforehand, their timed steps, what to gather, and old notes. */
 function printBakerSheets(only) {
@@ -1766,6 +1784,7 @@ document.addEventListener("click", async e => {
   else if (a === "print-baker") printBakerSheets(el.dataset.email);
   else if (a === "who-show") { const em = el.dataset.email; if (S.bakerFilter === em) { S.bakerFilter = ""; S.hideOthers = false; } else { S.bakerFilter = em; S.hideOthers = true; } render(); }
   else if (a === "print-shop") printShoppingList();
+  else if (a === "print-shop-recipes") printShoppingList(true);
   else if (a === "print-recipe") { const r = getR(id); if (r) printRecipe(r); }
   else if (a === "print-page") runPrint("printing-page", S.tab === "shopping" ? `${S.plan.name || "Shopping"} shopping list` : S.plan.name || "Bake plan");
   else if (a === "sugg-move") moveCookie(id, el.dataset.to, el.dataset.mix === "1");
