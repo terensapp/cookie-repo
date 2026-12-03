@@ -16,7 +16,7 @@ const safeUrl = u => /^https?:\/\/[^\s]+$/i.test(String(u || "").trim()) ? Strin
 const fixLink = u => { u = String(u || "").trim().replace(/[).,;]+$/, ""); if (!u) return ""; if (!/^https?:\/\//i.test(u) && /^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(u)) u = "https://" + u; return safeUrl(u); };
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 
-const UNITS = ["", "tsp", "tbsp", "cup", "g", "kg", "oz", "lb", "ml", "l", "stick", "each", "pinch"];
+const UNITS = ["", "tsp", "tbsp", "cup", "fl oz", "g", "kg", "oz", "lb", "ml", "l", "stick", "each", "pinch"];
 const CATS = ["Baking staples", "Dairy & eggs", "Sugar & sweeteners", "Mix-ins", "Spices & extracts", "Produce", "Other"];
 const SCALES = [0.5, 1, 1.5, 2, 2.5, 3, 4];
 
@@ -42,7 +42,7 @@ function qtyText(q, unit) {
   if (q == null || q === "") return "";
   q = Number(q);
   if (unit === "g" || unit === "ml") return String(Math.round(q));
-  if (["kg", "l", "lb", "oz"].includes(unit)) return String(Math.round(q * 100) / 100);
+  if (["kg", "l", "lb", "oz", "fl oz"].includes(unit)) return String(Math.round(q * 100) / 100);
   return frac(q);
 }
 function unitText(unit, q) {
@@ -443,7 +443,7 @@ function schedule(P = S.plan) {
 }
 
 /* ---------- shopping ---------- */
-const VOL = { tsp: 1, tbsp: 3, cup: 48, ml: 0.2029, l: 202.9 }, WT = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
+const VOL = { tsp: 1, tbsp: 3, cup: 48, "fl oz": 6, ml: 0.2029, l: 202.9 }, WT = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
 /* Words that end in "s" but aren't plurals: "molasses" must not become "molasse". */
 const NOT_PLURAL = new Set(["molasses", "hummus", "citrus", "asparagus", "couscous", "swiss"]);
 const keyOf = item => String(item || "").toLowerCase().replace(/[^a-z0-9% -]/g, " ").replace(/\s+/g, " ").trim().split(" ").map((w, i, a) => (i === a.length - 1 && w.length > 3 && /[^su]s$/.test(w) && !NOT_PLURAL.has(w)) ? w.slice(0, -1) : w).join(" ");
@@ -518,7 +518,7 @@ const densityOf = key => /butter/.test(key) && !/peanut|almond|cashew/.test(key)
 const UNIT_MODES = [["asis", "As written"], ["us", "US"], ["metric", "Metric"]];
 const unitToggle = () => `<span class="seg units" role="group" aria-label="Units">${UNIT_MODES.map(([k, l]) => `<button data-act="units" data-mode="${k}" aria-pressed="${(S.units || "asis") === k}">${l}</button>`).join("")}${help("units", "Units")}</span>`;
 /* ---------- unit display: "asis" (as written), "us" (cups and spoons), "metric" (grams; ml for liquids) ---------- */
-const US_UNITS = ["tsp", "tbsp", "cup", "stick", "oz", "lb"], METRIC_UNITS = ["g", "kg", "ml", "l"];
+const US_UNITS = ["tsp", "tbsp", "cup", "fl oz", "stick", "oz", "lb"], METRIC_UNITS = ["g", "kg", "ml", "l"];
 const roundG = g => g < 10 ? String(Math.round(g * 2) / 2) : String(Math.round(g));
 const metricText = (g, ml) => g != null ? (g >= 1000 ? `${(g / 1000).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")} kg` : `${roundG(g)} g`) : (ml >= 1000 ? `${(ml / 1000).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")} l` : `${roundG(ml)} ml`);
 /* An ingredient amount in the chosen units, or null to show it as written (already in those units, or no way to convert). */
@@ -1289,7 +1289,9 @@ function parsePantryLine(line) {
   const m = line.trim().replace(/^[-*•]\s*/, "").match(/^([\d\s.\/½⅓⅔¼¾⅛⅜⅝⅞-]+)?\s*([a-zA-Z]+\.?)?\s+(.*)$/);
   if (!m) return line.trim() ? { qty: null, unit: "", item: line.trim() } : null;
   let qty = parseQty(m[1] || ""), word = (m[2] || "").toLowerCase().replace(/\.$/, ""), item = m[3].replace(/^of\s+/i, "").trim();
-  let unit = UNIT_WORDS[word];
+  // "12 fl oz molasses", "12 fl. oz.", "12 fluid ounces": a volume, not a weight.
+  if (/^(fl|fluid)$/.test(word)) { const f = item.match(/^(oz\.?|ounces?)\s+(.*)$/i); if (f) { word = "fl oz"; item = f[2].trim(); } }
+  let unit = word === "fl oz" ? "fl oz" : UNIT_WORDS[word];
   if (word === "dozen" && qty != null) qty *= 12;
   if (!unit) { item = `${m[2] || ""} ${item}`.trim(); unit = qty != null ? "each" : ""; }
   return item ? { qty, unit, item: item.toLowerCase() } : null;
