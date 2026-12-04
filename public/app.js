@@ -1381,12 +1381,23 @@ function viewPhotoSet(r, kind) {
       : `<div style="margin-top:8px"><label class="btn sm" for="${esc(inputId)}" style="cursor:pointer">+ Add ${cookie ? "cookie " : ""}photos</label><input id="${esc(inputId)}" data-addphoto="${esc(r.id)}" data-kind="${kind}" type="file" accept="image/*" multiple hidden></div>`}</div>`;
 }
 const fmtSize = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+/* Amounts written inside an ingredient's note ("390 grams", "(2 sticks)") scale with the batch too.
+   Only a number followed by a measuring unit changes; "65°F" or "8-inch" stay as written. */
+const NOTE_AMT = /(\d+\s+\d+\/\d+|\d+\/\d+|\d*\.?\d+(?:\s*[½⅓⅔¼¾⅛⅜⅝⅞])?|[½⅓⅔¼¾⅛⅜⅝⅞])(\s*)(grams?|g|kilograms?|kg|ounces?|oz|ml|milliliters?|lbs?|pounds?|cups?|tablespoons?|tbsp|teaspoons?|tsp|sticks?)\b/gi;
+function scaleNote(text, s) {
+  if (!text || !s || s === 1) return text || "";
+  return text.replace(NOTE_AMT, (m, n, sp, unit) => {
+    const q = parseQty(n); if (q == null) return m;
+    const v = q * s, metric = /^(g|grams?|ml|milliliters?)$/i.test(unit);
+    return `${metric ? Math.round(v) : /^(kg|kilograms?)$/i.test(unit) ? Math.round(v * 100) / 100 : frac(v)}${sp}${unit}`;
+  });
+}
 function viewDetail(r) {
   const s = scaleOf(r.id), on = !!S.plan.selections?.[r.id];
   const ings = (r.ingredients || []).map(g => {
     const q = g.qty == null || g.qty === "" ? null : num(g.qty) * s;
     const odd = g.unit === "each" && q != null && q % 1 > 0.01 && /egg/i.test(g.item) ? " (whisk, then measure)" : "";
-    return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span><span>${esc(g.item)}${g.prep ? `<span class="muted">, ${esc(g.prep)}</span>` : ""}${esc(odd)}</span></li>`;
+    return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span><span>${esc(g.item)}${g.prep ? `<span class="muted">, ${esc(scaleNote(g.prep, s))}</span>` : ""}${esc(odd)}</span></li>`;
   }).join("");
   const notes = (r.notes || []).slice().reverse().map(n => S.editNote === n.id
     ? `<div class="note editing"><span class="d">${esc(noteStamp(n))}</span><textarea id="noteEdit" rows="3" aria-label="Edit note">${esc(n.text)}</textarea><div class="note-acts"><button class="btn primary sm" data-act="note-save" data-id="${esc(r.id)}" data-note="${esc(n.id)}">Save</button><button class="btn sm" data-act="note-cancel">Cancel</button></div></div>`
@@ -1646,7 +1657,7 @@ function recipeCardHtml(r, s, batchNote) {
   const src = safeUrl(r.link) || safeUrl(r.source), from = safeUrl(r.source) || /^photo$/i.test(r.source || "") ? "" : (r.source || "");
   const times = [["Prep", r.prepMinutes], ["Chill", r.chillMinutes], ["Bake", r.bakeMinutes], ["Cool", r.coolMinutes]].filter(x => num(x[1])).map(([k, v]) => `${k} ${fmtDur(num(v))}`);
   const meta = [r.yieldCount ? `Makes ${Math.round(num(r.yieldCount) * s)} cookies${s !== 1 ? ` (${scaleLabel(s)} batch)` : ""}` : (s !== 1 ? `${scaleLabel(s)} batch` : ""), batchNote || "", r.ovenTempF ? `${r.ovenTempF}°F` : "", ...times, r.cookiesPerSheet ? `${r.cookiesPerSheet} per sheet` : ""].filter(Boolean).join(" · ");
-  const ings = (r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * s; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span><span>${esc(g.item)}${g.prep ? `, ${esc(g.prep)}` : ""}</span></li>`; }).join("");
+  const ings = (r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * s; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span><span>${esc(g.item)}${g.prep ? `, ${esc(scaleNote(g.prep, s))}` : ""}</span></li>`; }).join("");
   const ahead = [num(r.doughKeepsDays) ? `Dough keeps ${r.doughKeepsDays} day${num(r.doughKeepsDays) > 1 ? "s" : ""} in the fridge.` : "", r.freezable ? "Freezes well." : "", r.makeAheadTip || ""].filter(Boolean).join(" ");
   const notes = (r.notes || []).slice().reverse().map(n => `<div class="note">${esc(n.text)}<small>${esc(noteStamp(n))}</small></div>`).join("");
   const pic = mainCookiePhoto(r);
@@ -1678,7 +1689,7 @@ function printBakerSheets(only) {
       return `<tr><td class="t">${fmtT(e.t)}</td><td class="box">☐</td><td>${e.txt}${others.length ? ` <small>(with ${esc(others.join(", "))})</small>` : ""}${sub ? `<br><small>${esc(sub)}</small>` : ""}</td></tr>`;
     }).join("");
     const span = (() => { const ts = ev.filter(e => e.its.some(i => (i.baker || "") === email)).map(e => e.t), ends = mine.map(i => i.mixOnly ? i.mixEnd : (i.decoEnd ?? i.coolEnd ?? i.mixEnd)); return ts.length ? `${fmtT(Math.min(...ts))} – ${fmtT(Math.max(...ends, ...ts))}` : ""; })();
-    const gather = mine.filter(it => !it.fromBake).map(it => `<div class="bs-ing"><h4>${esc(it.r.name)}${it.scale !== 1 ? ` (${esc(scaleLabel(it.scale))})` : ""}</h4><ul>${(it.r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * it.scale; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span> ${esc(g.item)}${g.prep ? `, ${esc(g.prep)}` : ""}</li>`; }).join("")}</ul></div>`).join("");
+    const gather = mine.filter(it => !it.fromBake).map(it => `<div class="bs-ing"><h4>${esc(it.r.name)}${it.scale !== 1 ? ` (${esc(scaleLabel(it.scale))})` : ""}</h4><ul>${(it.r.ingredients || []).map(g => { const q = g.qty == null || g.qty === "" ? null : num(g.qty) * it.scale; return `<li><span class="q">${esc(ingAmount(q, g.unit, g.item))}</span> ${esc(g.item)}${g.prep ? `, ${esc(scaleNote(g.prep, it.scale))}` : ""}</li>`; }).join("")}</ul></div>`).join("");
     const notes = mine.flatMap(it => [...(it.r.notes || [])].slice(-2).reverse().map(n => `<li><b>${esc(it.r.name)}:</b> ${esc(n.text)} <small>(${esc(noteStamp(n))})</small></li>`)).join("");
     return `<article class="bsheet"><header><h1>${esc(who)}${email ? "'s" : ":"} bake-day plan</h1><p>${esc(P.name || "Bake")} · ${esc(day)}${span ? ` · your steps ${esc(span)}` : ""}</p></header>
       <h2>Your cookies</h2><table class="bs-cookies"><thead><tr><th>Cookie</th><th>Batch</th><th>Makes</th><th>Sheets</th><th>Oven</th></tr></thead><tbody>${cookies}</tbody></table>
