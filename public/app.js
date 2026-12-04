@@ -93,6 +93,7 @@ const HELP = {
   bakeCopy: "Start with the same cookies, batch sizes, bakers and oven setup as an earlier bake. The shopping list starts fresh.",
   listFor: "Which bakes this shopping list covers: just this one, everything for one pantry, the whole event, or bakes you pick. Amounts are added together.",
   forBaker: "Show only the ingredients for one baker's cookies.",
+  tools: "The measuring cups and spoons for this recipe at this batch size, using the fewest scoops: ⅔ cup is two scoops of the ⅓ cup.",
   copyList: "Copies what's left to buy as plain text, to paste into a message or notes app.",
   printPlanRecipes: "Prints this bake plan, then each recipe on it on its own page, scaled to the batch size.",
   uncheck: "Clears every checkmark on this list, to start shopping fresh.",
@@ -1392,6 +1393,35 @@ function scaleNote(text, s) {
     return `${metric ? Math.round(v) : /^(kg|kilograms?)$/i.test(unit) ? Math.round(v * 100) / 100 : frac(v)}${sp}${unit}`;
   });
 }
+/* The measuring cups and spoons a recipe needs, at this batch size and in the units shown.
+   Each amount is split into the fewest scoops from a standard set (⅔ cup = two ⅓ cups, 2¼ cups = two 1 cups + a ¼ cup). */
+const MEASURES = [["1 cup", 384], ["½ cup", 192], ["⅓ cup", 128], ["¼ cup", 96], ["1 tbsp", 24], ["1 tsp", 8], ["½ tsp", 4], ["¼ tsp", 2], ["⅛ tsp", 1]]; // in eighths of a teaspoon
+function fewestScoops(n) {
+  const best = new Array(n + 1).fill(Infinity), pick = new Array(n + 1).fill(-1); best[0] = 0;
+  for (let a = 1; a <= n; a++) MEASURES.forEach(([, v], i) => { if (v <= a && best[a - v] + 1 < best[a]) { best[a] = best[a - v] + 1; pick[a] = i; } });
+  const used = new Set(); for (let a = n; a > 0 && pick[a] >= 0; a -= MEASURES[pick[a]][1]) used.add(pick[a]);
+  return used;
+}
+function measureTools(r, s) {
+  const used = new Set(); let scale = false, jug = false;
+  for (const g of r.ingredients || []) {
+    if (g.qty == null || g.qty === "") continue;
+    const q = num(g.qty) * s, u = String(g.unit || "").toLowerCase(), k = keyOf(g.item), d = densityOf(k);
+    if (!u || u === "each" || u === "pinch" || u === "stick") continue;
+    let tsp = null;
+    if (S.units === "metric" && !METRIC_UNITS.includes(u)) { // shown converted: liquids in ml, the rest weighed
+      if (convertAmount(q, u, g.item, "metric")?.endsWith(" ml") || / l$/.test(convertAmount(q, u, g.item, "metric") || "")) jug = true; else scale = true; continue;
+    }
+    if (VOL[u] != null && u !== "ml" && u !== "l") tsp = q * VOL[u];
+    else if (u === "ml" || u === "l") { jug = true; continue; }
+    else if (WT[u] != null) { if (S.units === "us" && d) tsp = q * WT[u] / d * 48; else { scale = true; continue; } }
+    if (tsp == null) continue;
+    const n = Math.round(tsp * 8); if (n <= 0) continue;
+    if (n > 8 * 48 * 40) { used.add(0); continue; } // huge amounts: just the 1 cup
+    for (const i of fewestScoops(n)) used.add(i);
+  }
+  return [...[...used].sort((a, b) => a - b).map(i => MEASURES[i][0]), ...(jug ? ["measuring jug"] : []), ...(scale ? ["kitchen scale"] : [])];
+}
 function viewDetail(r) {
   const s = scaleOf(r.id), on = !!S.plan.selections?.[r.id];
   const ings = (r.ingredients || []).map(g => {
@@ -1410,7 +1440,7 @@ function viewDetail(r) {
       ${mainCookiePhoto(r) ? `<a class="hero" href="/api/images/${esc(mainCookiePhoto(r).id)}" target="_blank" rel="noopener"><img alt="${esc(r.name)}" src="${esc(imgSrc(mainCookiePhoto(r)))}"></a>` : ""}
       ${viewOrigin(r)}
       <div class="scale-box"><span class="label">Batch ${help("batch", "Batch")}</span>${scaleControl(r)}<span class="out">${r.yieldCount ? `${Math.round(num(r.yieldCount) * s)} cookies` : ""}</span><button class="toggle" data-act="toggle" data-id="${esc(r.id)}" aria-pressed="${on}" style="margin-left:auto">${on ? "✓ On the bake plan" : "+ Add to bake plan"}</button></div>
-      <div class="two"><div><div class="ing-head"><span class="label">Ingredients${s !== 1 ? ` · scaled ${scaleLabel(s)}` : ""}</span>${unitToggle()}</div><ul class="ing" style="margin-top:6px">${ings || `<li><span></span><span class="muted">No ingredients yet</span></li>`}</ul></div>
+      <div class="two"><div><div class="ing-head"><span class="label">Ingredients${s !== 1 ? ` · scaled ${scaleLabel(s)}` : ""}</span>${unitToggle()}</div><ul class="ing" style="margin-top:6px">${ings || `<li><span></span><span class="muted">No ingredients yet</span></li>`}</ul>${(() => { const t = measureTools(r, s); return t.length ? `<p class="tools"><span class="label">You'll need ${help("tools", "Measuring tools")}</span> ${t.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>` : ""; })()}</div>
       <div style="display:flex;flex-direction:column;gap:12px"><div><span class="label">Notes for next time ${help("notes", "Notes")}</span><div class="notes" style="margin-top:6px">${notes || `<p class="muted" style="font-size:.9rem">Nothing yet. Jot down what you'd change: bake a minute less, double the chips, chill overnight.</p>`}</div></div>
         <div class="field"><label class="label" for="noteDraft">Add a note</label><textarea id="noteDraft" rows="3" placeholder="e.g. Pulled at 10 min on the dark pans and they were perfect"></textarea><button class="btn" data-act="add-note" data-id="${esc(r.id)}" style="align-self:flex-start">Save note</button></div>
         ${r.makeAheadTip || num(r.doughKeepsDays) || r.freezable ? `<div><span class="label">Make ahead</span><p style="margin-top:4px;font-size:.92rem">${num(r.doughKeepsDays) ? `Dough keeps ${esc(r.doughKeepsDays)} day${num(r.doughKeepsDays) > 1 ? "s" : ""} in the fridge. ` : ""}${r.freezable ? "Freezes well. " : ""}${esc(r.makeAheadTip || "")}</p></div>` : ""}
@@ -1664,7 +1694,7 @@ function recipeCardHtml(r, s, batchNote) {
   return `<article class="pr"><header class="pr-head${pic ? " with-pic" : ""}"><div><h1>${esc(r.name)}</h1>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
     ${src || from ? `<p class="src">${src ? `Original recipe: ${esc(src)}` : ""}${src && from ? " · " : ""}${from ? `From ${esc(from)}` : ""}</p>` : ""}</div>
     ${pic ? `<img class="pr-pic" alt="" src="${esc(imgSrc(pic))}">` : ""}</header>
-    <div class="cols"><section><h2>Ingredients</h2><ul class="ing">${ings}</ul></section>
+    <div class="cols"><section><h2>Ingredients</h2><ul class="ing">${ings}</ul>${(() => { const t = measureTools(r, s); return t.length ? `<p class="tools"><b>You'll need:</b> ${esc(t.join(" · "))}</p>` : ""; })()}</section>
     <section><h2>Method</h2>${(r.steps || []).length ? `<ol>${r.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "<p>No method saved.</p>"}
       ${ahead ? `<h2>Make ahead</h2><p>${esc(ahead)}</p>` : ""}${r.decorating ? `<h2>Decorating</h2><p>${esc(r.decorating)}</p>` : ""}</section></div>
     ${notes ? `<h2>Notes</h2>${notes}` : ""}
