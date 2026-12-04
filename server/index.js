@@ -157,7 +157,9 @@ function openBake(email) {
   const latest = bakeList()[0];
   return latest ? getBake(latest.id) : createBake({ name: bakeName(nextSaturday()) });
 }
-const bakeState = (email) => ({ plan: openBake(email), bakes: bakeList() });
+/* `want`: the bake this browser tab has open. Each tab keeps its own, so opening a different bake on your phone
+   (or in another tab) doesn't quietly switch this one on its next refresh. Without it, the last bake you opened. */
+const bakeState = (email, want) => ({ plan: (want && ID_RE.test(want) && getBake(want)) || openBake(email), bakes: bakeList() });
 
 /* First start after bakes were added: the existing plan becomes the first saved bake. */
 if (!db.prepare("SELECT 1 FROM bakes LIMIT 1").get()) {
@@ -166,7 +168,7 @@ if (!db.prepare("SELECT 1 FROM bakes LIMIT 1").get()) {
 }
 
 app.get("/api/state", (req, res) => {
-  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []), stores: getKV("stores", {}), people: people(), recipes: allRecipes(), ...bakeState(req.email), pantries: getPantries() });
+  res.json({ me: people().find((p) => p.email === req.email), prefs: getKV("prefs", {})[req.email] || {}, aliases: getKV("aliases", {}), aliasNo: getKV("aliasNo", []), stores: getKV("stores", {}), people: people(), recipes: allRecipes(), ...bakeState(req.email, typeof req.query.bake === "string" ? req.query.bake : ""), pantries: getPantries() });
 });
 
 /* Ingredient matches for shopping: { "vanilla almond bark": "white chocolate", ... } (ingredient key -> name to shop for),

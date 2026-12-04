@@ -171,7 +171,8 @@ async function api(method, url, body) {
 }
 async function loadState() {
   try {
-    const d = await api("GET", "/api/state");
+    // Ask for the bake this tab has open, so a refresh never swaps it for one opened elsewhere.
+    const d = await api("GET", S.plan?.id ? `/api/state?bake=${encodeURIComponent(S.plan.id)}` : "/api/state");
     S.signedIn = true; S.me = d.me || { email: "", name: "" }; S.people = d.people || [];
     S.prefs = d.prefs || {};
     if (!aliasTimer) { S.aliases = d.aliases || {}; S.aliasNo = d.aliasNo || []; }
@@ -314,7 +315,7 @@ function setScale(id, s) {
 function toggleBake(id) {
   S.plan.selections = S.plan.selections || {};
   if (S.plan.selections[id]) delete S.plan.selections[id];
-  else S.plan.selections[id] = { scale: S.viewScale[id] || 1, baker: getR(id)?.owner || S.me.email };
+  else { S.plan.selections[id] = { scale: S.viewScale[id] || 1, baker: getR(id)?.owner || S.me.email }; toast(`Added to ${S.plan.name || "this bake"}`); }
   savePlan();
 }
 function scaleControl(r) {
@@ -940,7 +941,7 @@ function recipeChips(r) {
   return c.join("");
 }
 function viewRecipes() {
-  const head = `<div class="page-head"><div><h1>Recipe box ${help("recipeBox", "Recipe box")}</h1><p class="muted">Tap “Bake” on the cookies you're making. The plan and shopping list build themselves.</p></div><button class="btn primary" data-act="import">+ Add recipe</button></div>`;
+  const head = `<div class="page-head"><div><h1>Recipe box ${help("recipeBox", "Recipe box")}</h1><p class="muted">“+ Bake” adds a cookie to <b>${esc(S.plan.name || "this bake")}</b>. <button class="linkish" data-act="bakes">Switch bake</button></p></div><button class="btn primary" data-act="import">+ Add recipe</button></div>`;
   if (!S.loaded) return head + `<div class="empty"><div class="spin"></div><p class="muted">Opening your recipe box…</p></div>`;
   if (!S.recipes.length) return head + `<div class="empty"><h2>No recipes yet</h2><p class="muted">Paste a link, snap a photo of a recipe card, or paste the text. Claude reads the ingredients, times and oven temperature, and you check them before saving.</p><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="btn primary" data-act="import">Add your first recipe</button><button class="btn" data-act="examples">Load 3 example recipes</button></div></div>`;
   const owners = [...new Set(S.recipes.map(r => r.owner).filter(Boolean))];
