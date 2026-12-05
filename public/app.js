@@ -94,6 +94,7 @@ const HELP = {
   listFor: "Which bakes this shopping list covers: just this one, everything for one pantry, the whole event, or bakes you pick. Amounts are added together.",
   forBaker: "Show only the ingredients for one baker's cookies.",
   tools: "The measuring cups and spoons for this recipe at this batch size, using the fewest scoops: ⅔ cup is two scoops of the ⅓ cup.",
+  made: "Tick a cookie once it's made. It stays on the plan, but its ingredients come off the shopping list, so the list shows only what the remaining cookies still need. Compare that with what's left in the pantry.",
   copyList: "Copies what's left to buy as plain text, to paste into a message or notes app.",
   printPlanRecipes: "Prints this bake plan, then each recipe on it on its own page, scaled to the batch size.",
   uncheck: "Clears every checkmark on this list, to start shopping fresh.",
@@ -209,7 +210,17 @@ function shopSelections() {
   const all = allBakes();
   // A cookie whose dough a prebake mixes for this bake is bought by the prebake, not again here.
   const arriving = id => new Set(all.filter(k => k.partOf === id).flatMap(k => Object.entries(k.selections || {}).filter(([, v]) => selMixOnly(k, v)).map(([rid]) => rid)));
-  return shopBakeIds().flatMap(id => { const b = all.find(x => x.id === id), skip = arriving(id); return Object.entries(b?.selections || {}).filter(([rid]) => !skip.has(rid)).map(([rid, v]) => ({ r: getR(rid), scale: num(v && v.scale) || 1, baker: (v && v.baker) || "", bake: b.name })).filter(x => x.r); });
+  return shopBakeIds().flatMap(id => { const b = all.find(x => x.id === id), skip = arriving(id); return Object.entries(b?.selections || {}).filter(([rid, v]) => !skip.has(rid) && !(v && v.done)).map(([rid, v]) => ({ r: getR(rid), scale: num(v && v.scale) || 1, baker: (v && v.baker) || "", bake: b.name })).filter(x => x.r); });
+}
+/* Cookies already made (ticked on the bake plan): their ingredients are off the shopping list. */
+function madeInShop() {
+  const all = allBakes();
+  return shopBakeIds().flatMap(id => { const b = all.find(x => x.id === id); return Object.entries(b?.selections || {}).filter(([, v]) => v && v.done).map(([rid, v]) => getR(rid)?.name || v.name || "a cookie"); });
+}
+function setMade(id, on) {
+  const v = S.plan.selections?.[id]; if (!v) return;
+  if (on) { v.done = true; v.doneAt = new Date().toISOString(); v.doneBy = S.me.email; } else { delete v.done; delete v.doneAt; delete v.doneBy; }
+  savePlan();
 }
 function applyBakes(d) {
   S.plan = { ...defaultPlan(), ...d.plan, bakeDate: d.plan?.bakeDate || defaultPlan().bakeDate };
@@ -1021,11 +1032,11 @@ function viewPlan() {
   const goneNote = gone.length ? `<p class="muted" style="font-size:.88rem">Left off this plan: ${gone.map(([, v]) => esc(v?.name || "a recipe")).join(", ")} (no longer in the recipe box).</p>` : "";
   const notes = `<section class="panel ${(P.notes || "").trim() ? "" : "no-print"}"><div class="panel-head"><h2>Notes on this bake ${help("bakeNotes", "Notes on this bake")}</h2></div><textarea id="p-notes" class="inp" rows="3" data-change="plan" data-k="notes" maxlength="5000" placeholder="How it went, what ran out, what to change next time">${esc(P.notes || "")}</textarea></section>`;
   if (!sc) return head + tabsRow + past + settings + goneNote + `<div class="empty"><h2>Nothing on the baking list</h2><p class="muted">Pick recipes in the recipe box with “+ Bake”. You'll get a make-ahead list, which cookies can share the oven, and a timed bake-day schedule.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>` + notes;
-  const picked = `<section class="panel"><div class="panel-head"><h2>${sc.mixOnly ? "Mixing" : "Baking"}</h2><span class="muted">${sc.sheets} sheet${sc.sheets > 1 ? "s" : ""} · ${sc.items.reduce((a, i) => a + i.count, 0)} cookies</span></div><div class="sel-list">${sc.items.map(it => it.fromBake ? `
+  const picked = `<section class="panel"><div class="panel-head"><h2>${sc.mixOnly ? "Mixing" : "Baking"}</h2><span class="muted">${(() => { const own = sc.items.filter(i => !i.fromBake), n = own.filter(i => P.selections?.[i.r.id]?.done).length; return n ? `<b>${n} of ${own.length} ${sc.mixOnly ? "mixed" : "made"}</b> · ` : ""; })()}${sc.sheets} sheet${sc.sheets > 1 ? "s" : ""} · ${sc.items.reduce((a, i) => a + i.count, 0)} cookies</span></div><div class="sel-list">${sc.items.map(it => it.fromBake ? `
     <div class="sel-row"><span class="dot" style="background:var(--c${it.color})"></span>
       <div style="min-width:0"><div class="nm"><a href="#" data-act="open" data-id="${esc(it.r.id)}" style="color:inherit">${esc(it.r.name)}</a></div><div class="sub">${it.count} cookies · ${it.sheets} sheet${it.sheets > 1 ? "s" : ""} of ${it.per} · ${it.temp}°F · dough mixed at ${esc(it.fromBake.name)}${it.baker ? ` by ${esc(personName(it.baker))}` : ""}</div></div>
       <button class="btn ghost sm" data-act="bake-open" data-id="${esc(it.fromBake.id)}">Open ${esc(it.fromBake.name)}</button></div>` : `
-    <div class="sel-row"><span class="dot" style="background:var(--c${it.color})"></span>
+    <div class="sel-row${P.selections?.[it.r.id]?.done ? " made" : ""}"><span class="dot" style="background:var(--c${it.color})"></span>
       <div style="min-width:0"><div class="nm"><a href="#" data-act="open" data-id="${esc(it.r.id)}" style="color:inherit">${esc(it.r.name)}</a>${suggIds.has(it.r.id) ? ` <span class="chip dupe" title="Moving this to a prebake would shorten bake day. See “Lighten bake day” below.">Prebake?</span>` : ""}</div><div class="sub">${it.count} cookies · ${it.mixOnly ? `dough only, bakes ${esc(fmtDay(parseDate(sc.main.bakeDate)))}` : `${it.sheets} sheet${it.sheets > 1 ? "s" : ""} of ${it.per} · ${it.temp}°F`}</div></div>
       <label class="who">Baker ${help("baker", "Baker")} ${personSelect(`baker-${it.r.id}`, it.baker, `class="inp" data-change="baker" data-id="${esc(it.r.id)}"`, `Baker for ${it.r.name}`, "Unassigned")}</label>
       ${(() => { const cur = it.mixOnly ? "mixonly" : it.ahead ? "eve" : "day";
@@ -1035,6 +1046,7 @@ function viewPlan() {
           ${sc.main ? `<option value="mixonly" ${cur === "mixonly" ? "selected" : ""}>here, bake at ${esc(sc.main.name)}</option>` : ""}</select></label>`; })()}
       ${scaleControl(it.r)}
       ${moveSelect(it)}
+      <label class="check made-check"><input type="checkbox" data-change="made" data-id="${esc(it.r.id)}" ${P.selections?.[it.r.id]?.done ? "checked" : ""}> ${it.mixOnly ? "Mixed" : "Made"} ${help("made", "Made")}</label>
       <button class="btn ghost sm" data-act="toggle" data-id="${esc(it.r.id)}" aria-label="Remove ${esc(it.r.name)}">Remove</button></div>`).join("")}</div>
     ${goneNote}${sc.mixOnly ? `<div class="summary"><span>Mixing done by <b>${fmtT(sc.end)}</b></span><span>Bakes <b>${esc(fmtDay(parseDate(sc.main.bakeDate)))}</b></span></div>` : ""}<div class="summary" ${sc.mixOnly ? "hidden" : ""}><span>Done by <b>${fmtT(sc.end)}</b></span><span>Oven rounds <b>${sc.rounds.length}</b></span><span>Sheet pans <b>${Math.min(sc.sheets, sc.cap * sc.nOv * 2)}</b></span></div></section>`;
 
@@ -1219,9 +1231,10 @@ function viewShopping() {
   const bakers = [...new Set(sel.map(x => x.baker).filter(Boolean))];
   const shown = f ? sel.filter(x => x.baker === f) : sel;
   const filter = bakers.length > 1 ? `<label class="who">For ${help("forBaker", "For one baker")} ${personSelect("shop-filter", f, `data-change="shop-filter"`, "Show one baker's shopping", "Everyone")}</label>` : "";
-  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p></div>${filter}${sel.length ? `<button class="btn" data-act="print-shop">Print / PDF</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
+  const head = `<div class="page-head"><div><h1>Shopping list ${help("shopping", "Shopping list")}</h1><p class="muted">${names.length > 1 ? `Combining ${names.map(esc).join(", ")}` : esc(S.plan.name || "This bake")} · ${names.length > 1 ? `${shown.length} cookie batch${shown.length === 1 ? "" : "es"}` : shown.length ? `For ${shown.map(x => `${esc(x.r.name)}${x.scale !== 1 ? ` (${scaleLabel(x.scale)})` : ""}`).join(", ")}` : "Built from everything on the baking list"}</p>${(() => { const m = madeInShop(); return m.length ? `<p class="muted made-note">✓ Leaving out ${m.length} cookie${m.length > 1 ? "s" : ""} already made: ${esc(m.join(", "))}. Untick ${m.length > 1 ? "them" : "it"} on the bake plan to count ${m.length > 1 ? "them" : "it"} again.</p>` : ""; })()}</div>${filter}${sel.length ? `<button class="btn" data-act="print-shop">Print / PDF</button><button class="btn" data-act="copy-list" title="${esc(HELP.copyList)}">Copy list</button><button class="btn ghost" data-act="clear-have" title="${esc(HELP.uncheck)}">Uncheck all</button>` : ""}</div>`;
   let list;
-  if (!sel.length) list = `<div class="empty"><h2>No recipes picked yet</h2><p class="muted">Add cookies to the bake plan and their ingredients are combined here, scaled to your batch sizes, minus what's already in your pantry.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>`;
+  if (!sel.length && madeInShop().length) list = `<div class="empty"><h2>Every cookie is made</h2><p class="muted">Nothing left to shop for. Untick a cookie on the bake plan to bring its ingredients back.</p></div>`;
+  else if (!sel.length) list = `<div class="empty"><h2>No recipes picked yet</h2><p class="muted">Add cookies to the bake plan and their ingredients are combined here, scaled to your batch sizes, minus what's already in your pantry.</p><button class="btn primary" data-act="tab" data-tab="recipes">Choose recipes</button></div>`;
   else {
     const groups = shopping(f), have = S.plan.have || {}, allItems = groups.flatMap(g => g.items);
     S.lastTypos = typoSuggestions(groups);
@@ -1909,6 +1922,7 @@ document.addEventListener("keydown", e => {
 document.addEventListener("change", e => {
   const el = e.target, c = el.dataset.change;
   if (c === "baker") setBaker(el.dataset.id, el.value);
+  else if (c === "made") setMade(el.dataset.id, el.checked);
   else if (c === "owner-filter") { S.ownerFilter = el.value; render(); }
   else if (c === "sel-when") {
     const P = S.plan;
