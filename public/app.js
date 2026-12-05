@@ -98,6 +98,7 @@ const HELP = {
   moveUnmade: "Moves every cookie on this prebake that isn't ticked as made to the bake you pick, keeping batch size and baker. Cookies whose dough was only being mixed here get baked there in full.",
   made: "Tick a cookie once it's made. It stays on the plan, but its ingredients come off the shopping list, so the list shows only what the remaining cookies still need. Compare that with what's left in the pantry.",
   copyList: "Copies what's left to buy as plain text, to paste into a message or notes app.",
+  printBakerRecipes: "Prints every recipe this baker has on this bake, one per page, scaled to the batch size.",
   printPlanRecipes: "Prints this bake plan, then each recipe on it on its own page, scaled to the batch size.",
   uncheck: "Clears every checkmark on this list, to start shopping fresh.",
   pantryFor: "Which kitchen's pantry this bake uses. What's in it is subtracted from the shopping list. Choose “None” to subtract nothing.",
@@ -1116,7 +1117,7 @@ function viewWho(sc, ev) {
     const active = S.bakerFilter === email && email;
     return `<div class="who-row ${email ? "" : "unassigned"} ${active ? "on" : ""}"><div style="min-width:0"><div class="nm">${email ? esc(personName(email)) : "No baker yet"}</div>
       <div class="sub">${its.map(i => `<span class="dot" style="background:var(--c${i.color})"></span>${esc(i.r.name)}`).join(" ")}</div><div class="sub">${facts}</div></div>
-      <span class="who-acts">${email ? `<button class="btn sm ${active ? "primary" : ""}" data-act="who-show" data-email="${esc(email)}">${active ? "Showing" : "Show tasks"}</button><button class="btn sm ghost" data-act="print-baker" data-email="${esc(email)}">Print sheet</button>` : `<span class="muted" style="font-size:.85rem">Assign above</span>`}</span></div>`;
+      <span class="who-acts">${email ? `<button class="btn sm ${active ? "primary" : ""}" data-act="who-show" data-email="${esc(email)}">${active ? "Showing" : "Show tasks"}</button><button class="btn sm ghost" data-act="print-baker" data-email="${esc(email)}">Print sheet</button><button class="btn sm ghost" data-act="print-baker-recipes" data-email="${esc(email)}" title="${esc(HELP.printBakerRecipes)}">Print recipes</button>` : `<span class="muted" style="font-size:.85rem">Assign above</span>`}</span></div>`;
   }).join("");
   return `<div class="who-box"><div class="who-head"><span class="label">Who's doing what ${help("who", "Who's doing what")}</span><button class="btn sm" data-act="print-bakers">Print baker sheets</button></div>${rows}</div>`;
 }
@@ -1755,6 +1756,13 @@ function printBakerSheets(only) {
   $("#print-root").innerHTML = pages.join("");
   runPrint("printing-recipe", only != null ? `${only ? personName(only) : "Unassigned"} bake plan` : `${P.name || "Bake"} baker sheets`);
 }
+/* Every recipe one baker has on this bake, each on its own page at its batch size. */
+function printBakerRecipes(email) {
+  const sc = schedule(S.plan), mine = (sc ? sc.items : []).filter(i => (i.baker || "") === email).sort((a, b) => a.r.name.localeCompare(b.r.name));
+  if (!mine.length) { toast("No cookies for that baker."); return; }
+  $("#print-root").innerHTML = mine.map(it => recipeCardHtml(it.r, it.scale, [personName(email), it.fromBake ? `dough mixed at ${it.fromBake.name}` : it.mixOnly ? "mix the dough only" : ""].filter(Boolean).join(", "))).join("");
+  runPrint("printing-recipe", `${personName(email)}'s recipes`);
+}
 /* The bake plan as on screen, then each of its recipes on its own page, at this bake's batch sizes. */
 function printPlanWithRecipes() {
   const list = selectedList().sort((a, b) => a.r.name.localeCompare(b.r.name));
@@ -1850,6 +1858,7 @@ document.addEventListener("click", async e => {
   else if (a === "link-cancel") { S.editLink = null; renderModal(); }
   else if (a === "print-bakers") printBakerSheets();
   else if (a === "print-baker") printBakerSheets(el.dataset.email);
+  else if (a === "print-baker-recipes") printBakerRecipes(el.dataset.email);
   else if (a === "who-show") { const em = el.dataset.email; if (S.bakerFilter === em) { S.bakerFilter = ""; S.hideOthers = false; } else { S.bakerFilter = em; S.hideOthers = true; } render(); }
   else if (a === "print-shop") printShoppingList();
   else if (a === "print-recipe") { const r = getR(id); if (r) printRecipe(r); }
