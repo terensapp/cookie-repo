@@ -316,7 +316,7 @@ app.post("/api/bakes", (req, res) => {
   if (!DATE_RE.test(bakeDate || "")) return res.status(400).json({ error: "Pick a date for the bake." });
   const src = copyFrom ? getBake(String(copyFrom)) : null;
   if (copyFrom && !src) return res.status(404).json({ error: "The bake to copy from was deleted." });
-  const carry = src ? { start: src.start, ovens: src.ovens, sheetsPerOven: src.sheetsPerOven, aheadAll: src.aheadAll, selections: Object.fromEntries(Object.entries(src.selections || {}).filter(([id]) => recipeExists(id)).map(([id, v]) => [id, { ...v }])) } : {};
+  const carry = src ? { start: src.start, ovens: src.ovens, sheetsPerOven: src.sheetsPerOven, aheadAll: src.aheadAll, selections: Object.fromEntries(Object.entries(src.selections || {}).filter(([id]) => recipeExists(id)).map(([id, v]) => { const { done, doneAt, doneBy, ...rest } = v || {}; return [id, rest]; })) } : {};
   const b = createBake({ ...carry, name: String(name || "").trim().slice(0, 80) || bakeName(bakeDate), bakeDate, pantryId: personPantry(req.email) });
   if (partOf) { b.partOf = mainBakeId(String(partOf), b.id); putBake(b); }
   setKV(`open:${req.email}`, b.id);
@@ -338,6 +338,23 @@ app.post("/api/bakes/:id/move", (req, res) => {
   delete from.selections[rid];
   putBake(from); putBake(to);
   res.json({ ...bakeState(req.email), merged: !!there });
+});
+
+/* Ran out of time: every cookie on a prebake not yet ticked as made moves to another bake in the event (usually the main bake). */
+app.post("/api/bakes/:id/move-unmade", (req, res) => {
+  const from = getBake(req.params.id), to = getBake(String(req.body?.to || ""));
+  if (!from || !to) return res.status(404).json({ error: "That bake was deleted." });
+  const event = (b) => b.partOf || b.id;
+  if (event(from) !== event(to) || from.id === to.id) return res.status(400).json({ error: "Cookies can only move between a main bake and its prebakes." });
+  const ids = Object.entries(from.selections || {}).filter(([, v]) => !(v && v.done)).map(([id]) => id);
+  to.selections = { ...(to.selections || {}) };
+  for (const rid of ids) {
+    const { mix, mixOnly, ...v } = from.selections[rid] || {}, there = to.selections[rid];
+    to.selections[rid] = there ? { ...there, scale: (Number(there.scale) || 1) + (Number(v.scale) || 1) } : { ...v, mixOnly: false };
+    delete from.selections[rid];
+  }
+  putBake(from); putBake(to);
+  res.json({ ...bakeState(req.email, from.id), moved: ids.length });
 });
 
 app.post("/api/bakes/:id/open", (req, res) => {
