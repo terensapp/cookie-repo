@@ -1410,10 +1410,13 @@ const fmtSize = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.m
 const NOTE_AMT = /(\d+\s+\d+\/\d+|\d+\/\d+|\d*\.?\d+(?:\s*[½⅓⅔¼¾⅛⅜⅝⅞])?|[½⅓⅔¼¾⅛⅜⅝⅞])(\s*)(grams?|g|kilograms?|kg|ounces?|oz|ml|milliliters?|lbs?|pounds?|cups?|tablespoons?|tbsp|teaspoons?|tsp|sticks?)\b/gi;
 function scaleNote(text, s) {
   if (!text || !s || s === 1) return text || "";
-  return text.replace(NOTE_AMT, (m, n, sp, unit) => {
+  return text.replace(NOTE_AMT, (m, n, sp, unit, at, all) => {
+    // A tool size stays put: "a ¼ cup measure", "with a 1/3 cup scoop", "per 2 tbsp of dough".
+    if (/^\s*(measure|measuring|scoop|cutter|ladle|portion|mold|ramekin)/i.test(all.slice(at + m.length)) || /\b(a|an|each|per|using)\s+$/i.test(all.slice(0, at))) return m;
     const q = parseQty(n); if (q == null) return m;
     const v = q * s, metric = /^(g|grams?|ml|milliliters?)$/i.test(unit);
-    return `${metric ? Math.round(v) : /^(kg|kilograms?)$/i.test(unit) ? Math.round(v * 100) / 100 : frac(v)}${sp}${unit}`;
+    const u = v > 1 && /^(cup|stick|gram|ounce|pound|tablespoon|teaspoon|kilogram|milliliter)$/i.test(unit) ? unit + "s" : unit; // "1½ cups"
+    return `${metric ? Math.round(v) : /^(kg|kilograms?)$/i.test(unit) ? Math.round(v * 100) / 100 : frac(v)}${sp}${u}`;
   });
 }
 /* The measuring cups and spoons a recipe needs, at this batch size and in the units shown.
@@ -1466,10 +1469,10 @@ function viewDetail(r) {
       <div class="two"><div><div class="ing-head"><span class="label">Ingredients${s !== 1 ? ` · scaled ${scaleLabel(s)}` : ""}</span>${unitToggle()}</div><ul class="ing" style="margin-top:6px">${ings || `<li><span></span><span class="muted">No ingredients yet</span></li>`}</ul>${(() => { const t = measureTools(r, s); return t.length ? `<p class="tools"><span class="label">You'll need ${help("tools", "Measuring tools")}</span> ${t.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>` : ""; })()}</div>
       <div style="display:flex;flex-direction:column;gap:12px"><div><span class="label">Notes for next time ${help("notes", "Notes")}</span><div class="notes" style="margin-top:6px">${notes || `<p class="muted" style="font-size:.9rem">Nothing yet. Jot down what you'd change: bake a minute less, double the chips, chill overnight.</p>`}</div></div>
         <div class="field"><label class="label" for="noteDraft">Add a note</label><textarea id="noteDraft" rows="3" placeholder="e.g. Pulled at 10 min on the dark pans and they were perfect"></textarea><button class="btn" data-act="add-note" data-id="${esc(r.id)}" style="align-self:flex-start">Save note</button></div>
-        ${r.makeAheadTip || num(r.doughKeepsDays) || r.freezable ? `<div><span class="label">Make ahead</span><p style="margin-top:4px;font-size:.92rem">${num(r.doughKeepsDays) ? `Dough keeps ${esc(r.doughKeepsDays)} day${num(r.doughKeepsDays) > 1 ? "s" : ""} in the fridge. ` : ""}${r.freezable ? "Freezes well. " : ""}${esc(r.makeAheadTip || "")}</p></div>` : ""}
-        ${r.decorating ? `<div><span class="label">Decorating</span><p style="margin-top:4px;font-size:.92rem">${esc(r.decorating)}</p></div>` : ""}</div></div>
+        ${r.makeAheadTip || num(r.doughKeepsDays) || r.freezable ? `<div><span class="label">Make ahead</span><p style="margin-top:4px;font-size:.92rem">${num(r.doughKeepsDays) ? `Dough keeps ${esc(r.doughKeepsDays)} day${num(r.doughKeepsDays) > 1 ? "s" : ""} in the fridge. ` : ""}${r.freezable ? "Freezes well. " : ""}${esc(scaleNote(r.makeAheadTip || "", s))}</p></div>` : ""}
+        ${r.decorating ? `<div><span class="label">Decorating</span><p style="margin-top:4px;font-size:.92rem">${esc(scaleNote(r.decorating, s))}</p></div>` : ""}</div></div>
       ${viewPhotos(r)}
-      ${(r.steps || []).length ? `<div><span class="label">Method</span><ol class="steps" style="margin-top:8px">${r.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
+      ${(r.steps || []).length ? `<div><span class="label">Method${s !== 1 ? ` · amounts scaled ${scaleLabel(s)}` : ""}</span><ol class="steps" style="margin-top:8px">${r.steps.map(x => `<li>${esc(scaleNote(x, s))}</li>`).join("")}</ol></div>` : ""}
       ${S.confirmDelete === r.id ? `<div class="confirm"><span>Delete ${esc(r.name)} and its notes for good?</span><button class="btn danger solid sm" data-act="del-yes" data-id="${esc(r.id)}">Delete</button><button class="btn sm" data-act="del-no">Keep it</button></div>` : ""}
     </div>
     <div class="sheet-foot"><button class="btn ghost danger" data-act="del-ask" data-id="${esc(r.id)}" style="margin-right:auto;border-color:transparent">Delete</button><button class="btn" data-act="print-recipe" data-id="${esc(r.id)}">Print / PDF</button><button class="btn" data-act="edit" data-id="${esc(r.id)}">Edit recipe</button><button class="btn primary" data-act="close">Done</button></div>
@@ -1718,8 +1721,8 @@ function recipeCardHtml(r, s, batchNote) {
     ${src || from ? `<p class="src">${src ? `Original recipe: ${esc(src)}` : ""}${src && from ? " · " : ""}${from ? `From ${esc(from)}` : ""}</p>` : ""}</div>
     ${pic ? `<img class="pr-pic" alt="" src="${esc(imgSrc(pic))}">` : ""}</header>
     <div class="cols"><section><h2>Ingredients</h2><ul class="ing">${ings}</ul>${(() => { const t = measureTools(r, s); return t.length ? `<p class="tools"><b>You'll need:</b> ${esc(t.join(" · "))}</p>` : ""; })()}</section>
-    <section><h2>Method</h2>${(r.steps || []).length ? `<ol>${r.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "<p>No method saved.</p>"}
-      ${ahead ? `<h2>Make ahead</h2><p>${esc(ahead)}</p>` : ""}${r.decorating ? `<h2>Decorating</h2><p>${esc(r.decorating)}</p>` : ""}</section></div>
+    <section><h2>Method</h2>${(r.steps || []).length ? `<ol>${r.steps.map(x => `<li>${esc(scaleNote(x, s))}</li>`).join("")}</ol>` : "<p>No method saved.</p>"}
+      ${ahead ? `<h2>Make ahead</h2><p>${esc(scaleNote(ahead, s))}</p>` : ""}${r.decorating ? `<h2>Decorating</h2><p>${esc(scaleNote(r.decorating, s))}</p>` : ""}</section></div>
     ${notes ? `<h2>Notes</h2>${notes}` : ""}
     <p class="foot">Cookie Repo · printed ${esc(new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}${r.owner ? ` · ${esc(personName(r.owner))}'s recipe` : ""}</p></article>`;
 }
